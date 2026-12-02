@@ -35,6 +35,8 @@ const IS_MAC = PLATFORM === 'darwin';
 const HALLMARK_COMMIT = '04977e15f3dfd6ee4b74c887dac3eb52665d6c92'; // Nutlope/hallmark 2.0.0
 const IMPECCABLE_CLI = '4.9.2'; // only runs the installer, which fetches Impeccable's current signed skill bundle
 const PUPPETEER_CORE = '25.18.1'; // drives Edge/Chrome for Hallmark's `sloplint --render`
+const PYTHON_BUILD = '20261110'; // astral-sh/python-build-standalone release (Windows only)
+const PYTHON_VERSION = '3.11.18';
 
 if (!IS_WIN && !IS_MAC) {
   console.error(`Unsupported platform: ${PLATFORM}. Eisa Bots targets Windows and macOS only.`);
@@ -133,7 +135,7 @@ log('2/9 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/9 FFmpeg and yt-dlp');
+log('3/9 FFmpeg, yt-dlp and a portable Python');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -145,6 +147,20 @@ log('3/9 FFmpeg and yt-dlp');
       extractTar(zip, out);
       const bin = path.join(out, readdirSync(out)[0], 'bin');
       for (const exe of ['ffmpeg.exe', 'ffprobe.exe']) cpSync(path.join(bin, exe), path.join(DATA, 'bin', exe));
+    }
+    // Portable Python 3.11 for the Python-based tools (whisper-transcribe,
+    // cbh, claude-seo's setup). Full Hydra keeps one at this exact path, which
+    // the shims and agents.js already use; a fresh clone has none, and a bare
+    // `python3` on Windows is usually the Microsoft Store stub.
+    const python = path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none');
+    if (!existsSync(path.join(python, 'python.exe'))) {
+      const tgz = path.join(TMP, 'python.tar.gz');
+      await download(`https://github.com/astral-sh/python-build-standalone/releases/download/${PYTHON_BUILD}/cpython-${PYTHON_VERSION}%2B${PYTHON_BUILD}-x86_64-pc-windows-msvc-install_only.tar.gz`, tgz);
+      const out = path.join(TMP, 'python');
+      mkdirSync(out, { recursive: true });
+      extractTar(tgz, out);
+      mkdirSync(path.dirname(python), { recursive: true });
+      cpSync(path.join(out, 'python'), python, { recursive: true });
     }
     await download(
       'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
