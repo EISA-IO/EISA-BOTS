@@ -223,7 +223,25 @@ log('5/6 Remotion (npm-installed reference project for HyperFrames\' Remotion br
   const pkgJson = path.join(remotionProject, 'package.json');
   if (!existsSync(pkgJson)) {
     const fs = await import('node:fs');
-    fs.writeFileSync(pkgJson, JSON.stringify({ name: 'eisa-remotion-ref', private: true, version: '1.0.0' }, null, 2));
+    // Pin the whole @babel/* family: found by running this end to end —
+    // babel published a synced 7.29.17 batch across ~10 packages today
+    // whose cross-package dependency ranges (^7.29.17) are broken (each
+    // package wants siblings at .17, but most siblings only ever reached
+    // 7.29.7 before babel jumped straight to 8.x), so npm install hits
+    // ETARGET one package at a time. Pin every babel package remotion's
+    // tree pulls in to the last version where the whole family is
+    // actually in sync (verified against the registry directly).
+    const BABEL_7_29_7 = [
+      '@babel/core', '@babel/code-frame', '@babel/types', '@babel/parser', '@babel/generator',
+      '@babel/traverse', '@babel/template', '@babel/helpers',
+      '@babel/helper-validator-identifier', '@babel/helper-module-transforms', '@babel/helper-module-imports',
+      '@babel/helper-compilation-targets', '@babel/helper-globals', '@babel/helper-string-parser',
+      '@babel/compat-data',
+    ];
+    fs.writeFileSync(pkgJson, JSON.stringify({
+      name: 'eisa-remotion-ref', private: true, version: '1.0.0',
+      overrides: Object.fromEntries(BABEL_7_29_7.map((name) => [name, '7.29.7'])),
+    }, null, 2));
   }
   runNpm(['install', '--no-fund', '--no-audit', 'remotion', '@remotion/cli', '@remotion/renderer'], { cwd: remotionProject });
 }
