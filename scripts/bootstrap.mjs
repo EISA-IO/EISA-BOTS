@@ -20,14 +20,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureSeoCmdShim } from '../src/main/seo-shim.js';
-import { baseEnvironment } from '../src/main/agents.js';
-import { hermesInstalled } from '../src/main/hermes.js';
 
 const LITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HYDRA_ROOT = path.resolve(LITE, '..');
 const RUNTIME = path.join(HYDRA_ROOT, 'runtime');
 const DATA = path.join(HYDRA_ROOT, 'data');
 const TMP = path.join(os.tmpdir(), 'eisa-bots-bootstrap');
+
+// paths.js finds the root by looking upward for data/ + runtime/, which a
+// fresh clone does not have yet, so it fell back to wherever node.exe lives
+// and wrote into another Hydra install. Pin it before loading app modules,
+// and refuse to continue if they disagree.
+process.env.HYDRA_ROOT = HYDRA_ROOT;
+const { HYDRA_ROOT: appRoot } = await import('../src/main/paths.js');
+if (path.resolve(appRoot) !== HYDRA_ROOT) throw new Error(`App modules resolved ${appRoot}, not ${HYDRA_ROOT}`);
+const { baseEnvironment } = await import('../src/main/agents.js');
+const { hermesInstalled } = await import('../src/main/hermes.js');
 
 const PLATFORM = process.platform; // 'win32' | 'darwin'
 const ARCH = process.arch; // 'x64' | 'arm64'
@@ -471,7 +479,12 @@ log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
   if (!hermesInstalled()) {
     // Hermes' own setup: a pinned, sha256-checked uv, then its pm tool
     // installs Python and every dependency into the tool store Eisa reads.
-    const env = { ...baseEnvironment(), HERMES_RUNTIME_DIR: path.join(RUNTIME, 'hermes-agent-tools') };
+    // Without Eisa's UV_* settings: Hermes runs its own pinned uv with
+    // --managed-python, which uv rejects alongside UV_PYTHON_PREFERENCE.
+    const env = {
+      ...Object.fromEntries(Object.entries(baseEnvironment()).filter(([key]) => !key.toUpperCase().startsWith('UV_'))),
+      HERMES_RUNTIME_DIR: path.join(RUNTIME, 'hermes-agent-tools'),
+    };
     if (IS_WIN) {
       const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(hermesDir, 'setup-hermes.ps1'), '-RuntimeOnly'], { env, cwd: hermesDir });
