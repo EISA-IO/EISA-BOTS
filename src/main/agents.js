@@ -94,7 +94,13 @@ export function baseEnvironment() {
     TERM_PROGRAM: 'eisa-bots',
     // Hallmark's `sloplint --render` finds puppeteer-core here.
     HALLMARK_PUPPETEER: path.join(RUNTIME_DIR, 'design-tools'),
+    // claude-seo's venv and Chromium live in data/, not the host's LOCALAPPDATA.
+    CLAUDE_SEO_DATA_DIR: path.join(CLAUDE_DIR, 'plugins', 'data', 'claude-seo-agricidaniel-claude-seo'),
   });
+  // From Git Bash a bare `python` can resolve to any interpreter on PATH
+  // (LibreOffice's, on this machine), so give claude-seo the bundled 3.11.
+  const hydraPython = path.join(RUNTIME_DIR, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
+  if (IS_WIN && !env.CLAUDE_SEO_PYTHON && existsSync(hydraPython)) env.CLAUDE_SEO_PYTHON = hydraPython;
   // Hallmark only looks for Chrome itself; every Windows 11 has Edge, which
   // is Chromium and drives the same way.
   const edge = path.join(env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe');

@@ -68,6 +68,7 @@ built-in tool does, its options, and how to start it. In short:
 | Impeccable CLI: AI-slop scan, no agent needed | `impeccable detect <dir, file or url>` |
 | Video editor (HyperFrames, FFmpeg, Whisper, yt-dlp, Remotion) | `/eisa-video-editor` |
 | Claude-BugHunter: authorized bug bounty / pentest | `/scope <target>`, `/recon`, `/hunt`; `cbh` CLI |
+| claude-seo: full SEO audit, schema, AI search | `/seo audit <url>`, `/seo page <url>`, `/seo` lists all |
 | App store pre-submission audit | `/app-store-compliance:app-store-audit <path>` |
 | claude-mem: cross-session memory | `/claude-mem:mem-search <question>` |
 
@@ -109,7 +110,8 @@ npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (Claude Code + Codex native binaries, ffmpeg/yt-dlp,
                         # whisper.cpp built from source, the Claude plugins
                         # (HyperFrames, Caveman, claude-mem, Claude-BugHunter,
-                        # app-store-compliance), Hallmark, Impeccable, and Eisa's own
+                        # app-store-compliance, claude-seo), Hallmark,
+                        # Impeccable, and Eisa's own
                         # skills and shims from bundled\) into runtime\ and
                         # data\ — run this once after cloning or pulling on a
                         # new machine

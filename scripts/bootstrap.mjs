@@ -137,7 +137,14 @@ log('3/9 FFmpeg and yt-dlp');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
-      console.log('  ffmpeg.exe missing: install from https://www.gyan.dev/ffmpeg/builds/ (full_build) into data/bin/');
+      // gyan.dev's stable essentials build; this URL redirects to the current release.
+      const zip = path.join(TMP, 'ffmpeg.zip');
+      await download('https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip', zip);
+      const out = path.join(TMP, 'ffmpeg');
+      mkdirSync(out, { recursive: true });
+      extractTar(zip, out);
+      const bin = path.join(out, readdirSync(out)[0], 'bin');
+      for (const exe of ['ffmpeg.exe', 'ffprobe.exe']) cpSync(path.join(bin, exe), path.join(DATA, 'bin', exe));
     }
     await download(
       'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
@@ -252,7 +259,7 @@ log('5/9 Remotion (npm-installed reference project for HyperFrames\' Remotion br
 }
 
 // ---------------------------------------------------------------------------
-log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance)');
+log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
@@ -262,6 +269,7 @@ log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter
     ['thedotmack/claude-mem', 'claude-mem@thedotmack'],
     ['elementalsouls/Claude-BugHunter', 'claude-bughunter@elementalsouls'],
     ['mjmirza/app-store-compliance', 'app-store-compliance@app-store-compliance-marketplace'],
+    ['AgriciDaniel/claude-seo', 'claude-seo@agricidaniel-claude-seo'],
   ];
   for (const [marketplace, plugin] of PLUGINS) {
     try {
@@ -270,6 +278,23 @@ log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter
     } catch {
       console.log(`  ${plugin} install failed or was already present — check with \`claude plugin list\`.`);
     }
+  }
+  // claude-seo's own `/seo setup` (an isolated venv + Playwright Chromium),
+  // run here so it is ready on first use. Same data dir and Python that
+  // Eisa terminals pass it (agents.js baseEnvironment).
+  try {
+    const installed = JSON.parse(readFileSync(path.join(DATA, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'));
+    const seoRoot = installed.plugins['claude-seo@agricidaniel-claude-seo'][0].installPath;
+    const hydraPython = path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
+    if (IS_WIN && existsSync(hydraPython)) {
+      run(hydraPython, [path.join(seoRoot, 'scripts', 'runtime.py'), 'setup'], {
+        env: { ...process.env, CLAUDE_SEO_DATA_DIR: path.join(DATA, '.claude', 'plugins', 'data', 'claude-seo-agricidaniel-claude-seo') },
+      });
+    } else {
+      console.log('  claude-seo: run `/seo setup` once in a Claude terminal (needs Python 3.11-3.14).');
+    }
+  } catch {
+    console.log('  claude-seo setup did not finish: run `/seo setup` once in a Claude terminal.');
   }
   // The marketplace clone checks out its large media files (changelog-video's
   // sample assets etc.) as Git LFS pointers, not their actual content, since

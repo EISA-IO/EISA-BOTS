@@ -1,6 +1,6 @@
 ---
 name: eisa-toolbox
-description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
 ---
 
 # Eisa Bots toolbox
@@ -37,6 +37,7 @@ cmd, bash, and Claude's own Bash tool.
 | Download a reference video | yt-dlp | `yt-dlp <url>` |
 | Video as a React project | Remotion | `npx create-video`, then `npx remotion studio` |
 | Authorized bug bounty / pentest work | Claude-BugHunter | `/scope <target>` first, then `/recon`, `/hunt` |
+| SEO audit: technical, content, schema, AI search | claude-seo | `/seo audit <url>` |
 | Check a mobile app before store submission | app-store-compliance | `/app-store-compliance:app-store-audit <project path>` |
 | Recall past sessions, plan, hand off | claude-mem | `/claude-mem:mem-search <question>` |
 | Careful, minimal code changes | Karpathy guidelines | `/karpathy-guidelines` |
@@ -139,6 +140,28 @@ your style (brand sheet), cut, captions, storyboard review, render.
 | `ffmpeg` / `ffprobe` | Standard FFmpeg; for example `ffmpeg -i in.mp4 -af silencedetect=n=-30dB:d=0.1 -f null -` finds pauses |
 | `yt-dlp <url>` | `-o "References/%(id)s.%(ext)s"` saves into the project's References folder |
 | Remotion | React video. Scaffold with `npx create-video`, then `npx remotion studio`, `npx remotion render`. A ready install sits in `runtime/video-editor/remotion-project`. |
+
+## SEO: claude-seo (AgriciDaniel/claude-seo)
+
+A full SEO team: 29 sub-skills and 20 specialist agents, up to 18 working on
+a site at once. A full audit takes 10 to 15 minutes and ends in a prioritized
+plan. Its Python runtime and headless Chromium are already set up inside
+Eisa (`/seo doctor` confirms it).
+
+Type `/seo` alone to list every command. The main ones:
+
+| Group | Commands |
+| --- | --- |
+| Audits and planning | `/seo audit <url>` (whole site, parallel agents), `/seo page <url>` (one page in depth), `/seo plan <saas, local, ecommerce, publisher or agency>` |
+| Technical | `/seo technical <url>`, `/seo sitemap <url or generate>`, `/seo images <url>`, `/seo hreflang <url>`, `/seo programmatic <url>`, `/seo drift baseline, compare or history <url>` |
+| Content | `/seo content <url>` (E-E-A-T), `/seo content-brief <topic>`, `/seo cluster <keyword>`, `/seo sxo <url>`, `/seo competitor-pages <url>` |
+| Schema and AI search | `/seo schema <url>` (find, validate, generate), `/seo geo <url>` (AI Overviews, ChatGPT, Perplexity citations), `/seo agentic <url>` (llms.txt, AI agent access) |
+| Local and commerce | `/seo local <url>`, `/seo maps`, `/seo backlinks <url>`, `/seo ecommerce <url>` |
+| Runtime | `/seo doctor` (check readiness), `/seo setup` (rebuild its venv and Chromium) |
+
+Optional paid-data extensions (`/seo google`, `/seo bing`, `/seo seranking`,
+`/seo profound`, DataForSEO) need your own accounts or API keys. Everything
+else works without them.
 
 ## Security: Claude-BugHunter
 
