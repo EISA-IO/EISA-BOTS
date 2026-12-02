@@ -70,8 +70,8 @@ export const HERMES_DIR = path.join(RUNTIME_DIR, 'hermes-agent');
 export const HERMES_TOOLS_DIR = path.join(RUNTIME_DIR, 'hermes-agent-tools');
 export const HERMES_HOME = path.join(DATA_DIR, 'eisa-hermes');
 
-// rtk (Rust Token Killer) and Headroom are both fetched by full Hydra's own
-// setup scripts, not this repo's bootstrap. Windows path verified; the Mac
+// rtk (Rust Token Killer) and Headroom are fetched by `npm run bootstrap`
+// (step 10). Windows path verified; the Mac
 // binary name (no .exe) and venv layout (bin/python, not Scripts/python.exe)
 // are the documented cross-platform convention for each tool but unverified
 // here, since this session has no Mac to install them on.

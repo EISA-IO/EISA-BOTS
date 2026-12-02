@@ -111,7 +111,8 @@ npm run bootstrap      # fetches every runtime dependency for the current OS
                         # whisper.cpp built from source, the Claude plugins
                         # (HyperFrames, Caveman, claude-mem, Claude-BugHunter,
                         # app-store-compliance, claude-seo), Hallmark,
-                        # Impeccable, and Eisa's own
+                        # Impeccable, portable Git and Python (Windows), RTK,
+                        # uv + Headroom, Hermes Agent, and Eisa's own
                         # skills and shims from bundled\) into runtime\ and
                         # data\ — run this once after cloning or pulling on a
                         # new machine

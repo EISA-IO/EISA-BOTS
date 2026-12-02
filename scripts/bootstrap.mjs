@@ -20,6 +20,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureSeoCmdShim } from '../src/main/seo-shim.js';
+import { baseEnvironment } from '../src/main/agents.js';
+import { hermesInstalled } from '../src/main/hermes.js';
 
 const LITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HYDRA_ROOT = path.resolve(LITE, '..');
@@ -38,6 +40,14 @@ const IMPECCABLE_CLI = '4.9.2'; // only runs the installer, which fetches Impecc
 const PUPPETEER_CORE = '25.18.1'; // drives Edge/Chrome for Hallmark's `sloplint --render`
 const PYTHON_BUILD = '20261110'; // astral-sh/python-build-standalone release (Windows only)
 const PYTHON_VERSION = '3.11.18';
+
+// The agent toolchain full Hydra used to provide, pinned to the versions this
+// app runs with.
+const GIT_VERSION = '2.54.0'; // git-for-windows PortableGit (Windows only)
+const RTK_VERSION = '1.3.0';
+const UV_VERSION = '0.11.14';
+const HEADROOM = 'headroom-ai[all]==0.45.0';
+const HERMES_COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141'; // NousResearch/hermes-agent v0.23.6
 
 if (!IS_WIN && !IS_MAC) {
   console.error(`Unsupported platform: ${PLATFORM}. Eisa Bots targets Windows and macOS only.`);
@@ -96,11 +106,11 @@ function npmPack(/** @type {string} */ spec) {
 }
 
 // ---------------------------------------------------------------------------
-log('1/9 npm install (Eisa Bots app dependencies)');
+log('1/11 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
 
 // ---------------------------------------------------------------------------
-log('2/9 Claude Code and Codex native binaries');
+log('2/11 Claude Code and Codex native binaries');
 {
   const claudeDir = path.join(RUNTIME, 'agents', 'claude');
   mkdirSync(claudeDir, { recursive: true });
@@ -136,7 +146,7 @@ log('2/9 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/9 FFmpeg, yt-dlp and a portable Python');
+log('3/11 FFmpeg, yt-dlp and a portable Python');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -181,7 +191,7 @@ log('3/9 FFmpeg, yt-dlp and a portable Python');
 }
 
 // ---------------------------------------------------------------------------
-log('4/9 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+log('4/11 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
 {
   const videoEditor = path.join(RUNTIME, 'video-editor');
   mkdirSync(videoEditor, { recursive: true });
@@ -245,7 +255,7 @@ log('4/9 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
 }
 
 // ---------------------------------------------------------------------------
-log('5/9 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+log('5/11 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
 {
   const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
   mkdirSync(remotionProject, { recursive: true });
@@ -276,7 +286,7 @@ log('5/9 Remotion (npm-installed reference project for HyperFrames\' Remotion br
 }
 
 // ---------------------------------------------------------------------------
-log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
+log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
@@ -338,7 +348,7 @@ log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter
 }
 
 // ---------------------------------------------------------------------------
-log('7/9 Eisa Bots\' own skills and command shims');
+log('7/11 Eisa Bots\' own skills and command shims');
 {
   const bundled = path.join(LITE, 'bundled');
   cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
@@ -365,7 +375,7 @@ log('7/9 Eisa Bots\' own skills and command shims');
 }
 
 // ---------------------------------------------------------------------------
-log('8/9 Hallmark design skill (Nutlope/hallmark, pinned commit)');
+log('8/11 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 {
   const src = path.join(TMP, 'hallmark');
   run('git', ['init', '-q', src]);
@@ -380,7 +390,7 @@ log('8/9 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 }
 
 // ---------------------------------------------------------------------------
-log('9/9 Impeccable design skill + engine, and the browser driver for Hallmark');
+log('9/11 Impeccable design skill + engine, and the browser driver for Hallmark');
 {
   const designTools = path.join(RUNTIME, 'design-tools');
   mkdirSync(designTools, { recursive: true });
@@ -395,6 +405,80 @@ log('9/9 Impeccable design skill + engine, and the browser driver for Hallmark')
     cwd: DATA,
     env: { ...process.env, HOME: DATA, USERPROFILE: DATA, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude') },
   });
+}
+
+/**
+ * Downloads a release archive and copies the named binaries out of it (at
+ * any depth) into data/bin.
+ * @param {string} url
+ * @param {string[]} names
+ */
+async function fetchBinaries(url, names) {
+  const dir = path.join(TMP, `bin-${names[0]}`);
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const archive = path.join(dir, url.split('/').pop() ?? 'archive');
+  await download(url, archive);
+  extractTar(archive, dir);
+  for (const name of names) {
+    const found = readdirSync(dir, { recursive: true, withFileTypes: true }).find((e) => e.isFile() && e.name === name);
+    if (!found) throw new Error(`${name} not found in ${url}`);
+    const dest = path.join(DATA, 'bin', name);
+    cpSync(path.join(found.parentPath, name), dest);
+    if (!IS_WIN) chmodSync(dest, 0o755);
+  }
+}
+
+// ---------------------------------------------------------------------------
+log('10/11 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
+{
+  // HOME, CLAUDE_CONFIG_DIR and UV_* exactly as Eisa terminals set them.
+  const env = baseEnvironment();
+  const exe = IS_WIN ? '.exe' : '';
+  if (IS_WIN) {
+    // Claude Code's Bash tool needs Git Bash; Eisa puts this copy first on PATH.
+    const gitDir = path.join(RUNTIME, 'hermes', 'git');
+    if (!existsSync(path.join(gitDir, 'cmd', 'git.exe'))) {
+      const sfx = path.join(TMP, 'PortableGit.7z.exe');
+      await download(`https://github.com/git-for-windows/git/releases/download/v${GIT_VERSION}.windows.1/PortableGit-${GIT_VERSION}-64-bit.7z.exe`, sfx);
+      run(sfx, [`-o${gitDir}`, '-y']);
+    }
+  }
+  const target = IS_WIN ? 'x86_64-pc-windows-msvc' : `${ARCH === 'arm64' ? 'aarch64' : 'x86_64'}-apple-darwin`;
+  const archiveExt = IS_WIN ? 'zip' : 'tar.gz';
+  const rtk = path.join(DATA, 'bin', `rtk${exe}`);
+  if (!existsSync(rtk)) await fetchBinaries(`https://github.com/rtk-ai/rtk/releases/download/v${RTK_VERSION}/rtk-${target}.${archiveExt}`, [`rtk${exe}`]);
+  const claudeSettings = path.join(DATA, '.claude', 'settings.json');
+  if (!(existsSync(claudeSettings) && readFileSync(claudeSettings, 'utf8').includes('rtk hook'))) {
+    // Writes the PreToolUse hook, RTK.md and CLAUDE.md's @RTK.md into data/.claude.
+    run(rtk, ['init', '-g', '--auto-patch'], { env, cwd: DATA });
+  }
+  const uv = path.join(DATA, 'bin', `uv${exe}`);
+  if (!existsSync(uv)) await fetchBinaries(`https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${target}.${archiveExt}`, [`uv${exe}`, `uvx${exe}`]);
+  // Headroom's proxy runs from this venv (tools.js headroomPython); off until its chip is clicked.
+  if (!existsSync(path.join(DATA, 'uv', 'tools', 'headroom-ai'))) run(uv, ['tool', 'install', HEADROOM, '--python', '3.11'], { env });
+}
+
+// ---------------------------------------------------------------------------
+log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
+{
+  const hermesDir = path.join(RUNTIME, 'hermes-agent');
+  if (!existsSync(path.join(hermesDir, 'hermes_cli', '_launchers.py'))) {
+    run('git', ['init', '-q', hermesDir]);
+    run('git', ['-C', hermesDir, 'fetch', '-q', '--depth', '1', 'https://github.com/NousResearch/hermes-agent.git', HERMES_COMMIT]);
+    run('git', ['-C', hermesDir, '-c', 'core.longpaths=true', 'checkout', '-q', 'FETCH_HEAD']);
+  }
+  if (!hermesInstalled()) {
+    // Hermes' own setup: a pinned, sha256-checked uv, then its pm tool
+    // installs Python and every dependency into the tool store Eisa reads.
+    const env = { ...baseEnvironment(), HERMES_RUNTIME_DIR: path.join(RUNTIME, 'hermes-agent-tools') };
+    if (IS_WIN) {
+      const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(hermesDir, 'setup-hermes.ps1'), '-RuntimeOnly'], { env, cwd: hermesDir });
+    } else {
+      run('bash', [path.join(hermesDir, 'setup-hermes.sh'), '--runtime-only'], { env, cwd: hermesDir });
+    }
+  }
 }
 
 log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');
