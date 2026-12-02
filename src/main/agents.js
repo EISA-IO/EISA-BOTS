@@ -61,7 +61,7 @@ function codexModels() {
 
 const SYSTEM_ROOT = process.env.SystemRoot ?? 'C:\\Windows';
 // The plain-shell agent: PowerShell on Windows, the user's login shell on Mac
-// (zsh is the macOS default since Catalina; not yet opened interactively on a Mac).
+// (zsh is the macOS default since Catalina).
 const SHELL = IS_WIN
   ? findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : process.env.SHELL ?? '/bin/zsh';

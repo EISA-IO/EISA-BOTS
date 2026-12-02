@@ -6,10 +6,11 @@ which starts the standalone build in `..\Eisa-Bots\Eisa-Bots.exe`.
 
 Windows is where this app is actually developed and run today. A macOS port
 is in progress (see "Mac" under Development): on a clean Apple Silicon Mac,
-`npm run bootstrap` installs and runs every tool and `npm run package:mac`
-builds the `.app` (checked by the "Bootstrap on clean machines" GitHub
-Actions workflow). The app window and its terminals have not yet been used
-interactively on a Mac.
+`npm run bootstrap` installs and runs every tool, `npm run package:mac`
+builds the `.app`, and both the source app and the packaged `.app` open
+terminals that run commands, with the model dropdown working (checked by
+the "Bootstrap on clean machines" GitHub Actions workflow and
+`scripts/ui-smoke.mjs`).
 
 ## Self-contained
 
@@ -153,8 +154,8 @@ To continue on an actual Mac:
 1. `git clone` this repo, `cd lite`, `npm install && npm run bootstrap`.
 2. `xcode-select --install` (clang, for whisper.cpp) and `brew install cmake`
    if bootstrap says they're missing.
-3. `npm start` and use the app: the window and its terminals (node-pty, the
-   default `$SHELL`) are the part not yet exercised on a Mac.
+3. `npm start` (or open the packaged `.app`); `node scripts/ui-smoke.mjs`
+   re-checks the window, a terminal and the model dropdown.
 4. `npm run package:mac` builds `Eisa-Bots-mac\Eisa Bots.app`, signed ad hoc
    only — Gatekeeper blocks it on any Mac but the one that built it until
    it's signed and notarized with an Apple Developer ID.
