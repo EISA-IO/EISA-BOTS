@@ -1,8 +1,14 @@
-# Hydra Lite
+# Eisa Bots
 
-Up to eight agent terminals (Claude Code, Codex, PowerShell, Git Bash) in one
-tiled Electron window. Launch with `..\Hydra-Lite.cmd`, which starts the
-standalone build in `..\Hydra-Lite\Hydra-Lite.exe`.
+Up to eight agent terminals (Claude Code, Codex, Hermes Agent, a plain shell)
+in one tiled Electron window. On Windows, launch with `..\Eisa-Bots.cmd`,
+which starts the standalone build in `..\Eisa-Bots\Eisa-Bots.exe`.
+
+Windows is where this app is actually developed and run today. A macOS port
+is in progress (see "Mac" under Development) — the source is already
+platform-aware, real Mac Claude Code/Codex binaries are fetched by
+`npm run bootstrap`, and `npm run package:mac` builds the `.app`, but it has
+not yet been run end-to-end on real Mac hardware.
 
 ## Self-contained
 
@@ -11,9 +17,9 @@ installed and nothing is read from the user profile:
 
 | Piece | Location |
 |---|---|
-| App (Electron runtime, xterm, node-pty with ConPTY) | `Hydra-Lite\` |
-| Claude Code, Codex | `runtime\agents\` |
-| Git Bash (also Claude's shell) | `runtime\hermes\git\` |
+| App (Electron runtime, xterm, node-pty) | `Eisa-Bots\` |
+| Claude Code, Codex, Hermes Agent | `runtime\agents\`, `runtime\hermes-agent\` |
+| Git (Claude's Bash tool on Windows) | `runtime\hermes\git\` |
 | RTK, uv | `data\bin\` |
 | Headroom and its Python | `data\uv\` (run as `python -m headroom.cli`) |
 | Skills, plugins, logins, settings | `data\.claude\`, `data\.codex\`, `data\settings.txt` |
@@ -79,14 +85,49 @@ separate processes and not counted.
 ## Development
 
 ```
-npm start        # run from source (dev)
-npm run check    # TypeScript strict check of the JSDoc-typed sources
-npm test         # layout engine + CSP hash tests
-npm run package  # rebuild ..\Hydra-Lite\ (Electron runtime + runtime files only)
+npm install           # this app's own JS dependencies
+npm run bootstrap      # fetches every runtime dependency for the current OS
+                        # (Claude Code + Codex native binaries, ffmpeg/yt-dlp,
+                        # whisper.cpp built from source, the HyperFrames
+                        # Claude plugin) into runtime\ and data\ — run this
+                        # once after cloning or pulling on a new machine
+npm start              # run from source (dev)
+npm run check          # TypeScript strict check of the JSDoc-typed sources
+npm test               # layout engine + CSP hash tests
+npm run package        # rebuild ..\Eisa-Bots\ (Windows, Electron runtime + runtime files only)
+npm run package:mac    # rebuild ..\Eisa-Bots-mac\ (macOS only — see below)
 ```
 
-`node_modules\` is only needed to develop and to package; the packaged app
-does not use it.
+None of `runtime\`/`data\`'s fetched binaries are committed to git — they are
+multi-hundred-MB, platform-specific, and reproducible from `npm run
+bootstrap`, which is exactly what makes this repo small enough to clone and
+portable across Windows and Mac. `node_modules\` is only needed to develop
+and to package; the packaged app does not use it.
 
 The import map in `src/renderer/index.html` is allowed by a CSP hash. After
 editing it, update the hash; `npm test` fails until you do.
+
+### Mac
+
+This repo's source (`src/main/paths.js`, `agents.js`, `hermes.js`, `tools.js`)
+already branches on `process.platform` for the Windows/Mac differences found
+so far: binary names (`claude.exe` vs `claude`, same for Codex), `PATH`
+delimiter, the default shell (PowerShell vs the user's `$SHELL`), and the
+expected Python venv layout (`Scripts\python.exe` vs `bin/python`). Claude
+Code and Codex's real `darwin-arm64`/`darwin-x64` binaries are genuine npm
+packages (`@anthropic-ai/claude-code-darwin-*`, `@openai/codex@<version>-darwin-*`)
+and `npm run bootstrap` fetches them the same way it fetches the Windows
+ones — verified against the npm registry, but not yet run or tested on real
+Mac hardware, since this was built from a Windows machine.
+
+To continue on an actual Mac:
+1. `git clone` this repo, `cd lite`, `npm install && npm run bootstrap`.
+2. `xcode-select --install` (clang, for whisper.cpp) and `brew install cmake
+   ffmpeg` if bootstrap says they're missing.
+3. `npm start` and work through whatever breaks — Hermes Agent's own Mac
+   Python layout (`storePython()` in `hermes.js`) and Headroom's Mac venv
+   layout (`headroomPython()` in `tools.js`) are both best-effort guesses
+   from each tool's documented conventions, not verified installs.
+4. `npm run package:mac` builds `Eisa-Bots-mac\Eisa Bots.app`, unsigned —
+   Gatekeeper blocks an unsigned app on any Mac but the one that built it
+   until it's codesigned and notarized with an Apple Developer ID.

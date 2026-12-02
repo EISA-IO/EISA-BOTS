@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import path from 'node:path';
 import { promisify } from 'node:util';
 import {
-  DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, SECRETS_FILE,
+  DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, IS_WIN, SECRETS_FILE,
 } from './paths.js';
 import { atomicWrite } from './settings.js';
 
@@ -56,12 +56,21 @@ export const HERMES_MODES = {
  * @property {number} completion   USD per million output tokens.
  */
 
-/** Hermes' pm-managed Python (python-<version>-win32-x64 in the tool store). */
+/**
+ * Hermes' pm-managed Python in the tool store (python-<version>-win32-x64 on
+ * Windows, verified). pm's Mac directory naming and layout are not verified
+ * in this session (no Mac to install on) but python-build-standalone's own
+ * Mac/Linux releases always put the interpreter at bin/python3, unlike
+ * Windows' top-level python.exe, so both layouts are tried here.
+ */
 function storePython() {
   if (!existsSync(HERMES_TOOLS_DIR)) return undefined;
   const dir = readdirSync(HERMES_TOOLS_DIR).filter((name) => /^python-\d/.test(name)).sort().at(-1);
-  const exe = dir && path.join(HERMES_TOOLS_DIR, dir, 'python.exe');
-  return exe && existsSync(exe) ? exe : undefined;
+  if (!dir) return undefined;
+  const candidates = IS_WIN
+    ? [path.join(HERMES_TOOLS_DIR, dir, 'python.exe')]
+    : [path.join(HERMES_TOOLS_DIR, dir, 'bin', 'python3'), path.join(HERMES_TOOLS_DIR, dir, 'python3')];
+  return candidates.find((exe) => existsSync(exe));
 }
 
 export function hermesInstalled() {

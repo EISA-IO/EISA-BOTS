@@ -11,7 +11,7 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { CLAUDE_DIR, CODEX_DIR, HEADROOM_VENV, HERMES_HOME, RTK_EXE, UV_DIR } from './paths.js';
+import { CLAUDE_DIR, CODEX_DIR, HEADROOM_VENV, HERMES_HOME, IS_WIN, RTK_EXE, UV_DIR } from './paths.js';
 import { baseEnvironment } from './agents.js';
 import { readHydraSettings, writeHydraSetting } from './settings.js';
 
@@ -232,9 +232,12 @@ const HEADROOM_MODULE = ['-m', 'headroom.cli'];
 /**
  * The in-folder Headroom venv's python, or undefined if it is not installed.
  * Never the user profile or PATH: Lite only runs what ships in data/.
+ * `Scripts/python.exe` is Windows' venv layout, verified; POSIX venvs
+ * (Mac/Linux) always use `bin/python` instead, unverified here since
+ * Headroom's own Mac install is full Hydra's setup, not this repo's.
  */
 function headroomPython() {
-  const python = path.join(HEADROOM_VENV, 'Scripts', 'python.exe');
+  const python = path.join(HEADROOM_VENV, IS_WIN ? 'Scripts' : 'bin', IS_WIN ? 'python.exe' : 'python');
   if (!existsSync(python)) return undefined;
   repointVenv();
   return python;
@@ -245,12 +248,13 @@ function headroomPython() {
  * moved (another drive, another PC), point it back at the copy in data/uv.
  */
 function repointVenv() {
+  const pythonExe = IS_WIN ? 'python.exe' : 'python3';
   const cfg = path.join(HEADROOM_VENV, 'pyvenv.cfg');
   const text = readFileSync(cfg, 'utf8');
   const home = /^home\s*=\s*(.+)$/m.exec(text)?.[1].trim();
-  if (home && existsSync(path.join(home, 'python.exe'))) return;
+  if (home && existsSync(path.join(home, pythonExe))) return;
   const pythons = path.join(UV_DIR, 'python');
-  const base = readdirSync(pythons).find((name) => existsSync(path.join(pythons, name, 'python.exe')));
+  const base = readdirSync(pythons).find((name) => existsSync(path.join(pythons, name, pythonExe)));
   if (base) writeFileSync(cfg, text.replace(/^home\s*=.*$/m, `home = ${path.join(pythons, base)}`));
 }
 

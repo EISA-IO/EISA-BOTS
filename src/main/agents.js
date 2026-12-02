@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, PATH_PREPEND, UV_DIR,
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, PATH_PREPEND, UV_DIR,
 } from './paths.js';
 import { readHydraSettings } from './settings.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
@@ -37,7 +37,11 @@ import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './herme
  */
 
 const SYSTEM_ROOT = process.env.SystemRoot ?? 'C:\\Windows';
-const PWSH = findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+// The plain-shell agent: PowerShell on Windows, the user's login shell on Mac
+// (zsh is the macOS default since Catalina; unverified on real Mac hardware).
+const SHELL = IS_WIN
+  ? findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  : process.env.SHELL ?? '/bin/zsh';
 
 // Session markers a parent Claude Code (or Electron) leaves in the
 // environment when it launched Lite. A fresh agent inheriting them thinks it
@@ -62,7 +66,7 @@ export function baseEnvironment() {
   const inherited = env[pathKey] ?? '';
   delete env[pathKey];
   Object.assign(env, {
-    PATH: [...PATH_PREPEND, inherited].join(';'),
+    PATH: [...PATH_PREPEND, inherited].join(path.delimiter),
     HOME: DATA_DIR,
     USERPROFILE: DATA_DIR,
     CLAUDE_CONFIG_DIR: CLAUDE_DIR,
@@ -102,7 +106,7 @@ export function listAgents(hermesModel) {
     { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings) },
     { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel') },
     { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel },
-    { id: 'pwsh', label: 'PowerShell', glyph: '>', available: true },
+    { id: 'pwsh', label: IS_WIN ? 'PowerShell' : 'Terminal', glyph: '>', available: true },
   ];
 }
 
@@ -153,7 +157,7 @@ export async function launchSpec(request, folder, options) {
       return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: options.hermesModel, perm }), env);
     }
     case 'pwsh':
-      return { file: PWSH, args: ['-NoLogo'], env };
+      return { file: SHELL, args: IS_WIN ? ['-NoLogo'] : ['-l'], env };
     default:
       throw new Error(`Unknown agent: ${agentId}`);
   }
@@ -187,7 +191,7 @@ function codexPermissionArgs(perm) {
 
 /** @param {string} exe */
 function findOnPath(exe) {
-  for (const dir of (process.env.PATH ?? '').split(';')) {
+  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
     if (dir && existsSync(path.join(dir, exe))) return path.join(dir, exe);
   }
   return undefined;

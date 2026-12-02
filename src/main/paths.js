@@ -10,6 +10,17 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
+// Eisa Bots runs on Windows today; this is the seed of a macOS port, built
+// and committed from Windows (no Mac hardware in this session) so a real Mac
+// can pick up development immediately. Anything below marked "unverified on
+// Mac" is a best-effort guess from published layouts, not a tested path.
+export const PLATFORM = process.platform;
+export const ARCH = process.arch;
+export const IS_WIN = PLATFORM === 'win32';
+export const IS_MAC = PLATFORM === 'darwin';
+/** Rust-style target triple matching how Claude Code/Codex publish their native builds. */
+export const DARWIN_TARGET = ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+
 /** The app folder: package.json, src/, node_modules/ (lite/ in dev, resources/app packaged). */
 export const APP_DIR = path.resolve(here, '..', '..');
 
@@ -43,10 +54,14 @@ export const LEGACY_STATE_FILE = path.join(DATA_DIR, 'hydra-lite.json');
 /** Portable secrets shared with full Hydra (OPENROUTER_API_KEY and friends). */
 export const SECRETS_FILE = path.join(HYDRA_ROOT, 'secrets.json');
 
-export const CLAUDE_EXE = path.join(RUNTIME_DIR, 'agents', 'claude', 'claude.exe');
-export const CODEX_EXE = path.join(
-  RUNTIME_DIR, 'agents', 'codex', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe',
-);
+// Both binaries are the real native per-platform builds npm publishes
+// (@anthropic-ai/claude-code-<platform>-<arch>, @openai/codex@<version>-<platform>-<arch>),
+// fetched by scripts/bootstrap.mjs. Same vendor layout Anthropic/OpenAI use on
+// every OS, so Windows and the Mac binary can sit side by side with no clash.
+export const CLAUDE_EXE = path.join(RUNTIME_DIR, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
+export const CODEX_EXE = IS_MAC
+  ? path.join(RUNTIME_DIR, 'agents', 'codex', 'vendor', DARWIN_TARGET, 'bin', 'codex')
+  : path.join(RUNTIME_DIR, 'agents', 'codex', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe');
 // Full Hermes Agent (NousResearch/hermes-agent): the official source checkout
 // with its pm-managed venv, installed by setup-hermes.ps1. It keeps its own
 // HERMES_HOME so it never shares a state database with the older Hermes that
@@ -55,7 +70,12 @@ export const HERMES_DIR = path.join(RUNTIME_DIR, 'hermes-agent');
 export const HERMES_TOOLS_DIR = path.join(RUNTIME_DIR, 'hermes-agent-tools');
 export const HERMES_HOME = path.join(DATA_DIR, 'eisa-hermes');
 
-export const RTK_EXE = path.join(DATA_DIR, 'bin', 'rtk.exe');
+// rtk (Rust Token Killer) and Headroom are both fetched by full Hydra's own
+// setup scripts, not this repo's bootstrap. Windows path verified; the Mac
+// binary name (no .exe) and venv layout (bin/python, not Scripts/python.exe)
+// are the documented cross-platform convention for each tool but unverified
+// here, since this session has no Mac to install them on.
+export const RTK_EXE = path.join(DATA_DIR, 'bin', IS_WIN ? 'rtk.exe' : 'rtk');
 
 /** uv keeps its tools, managed Pythons and cache here, never in the user profile. */
 export const UV_DIR = path.join(DATA_DIR, 'uv');
@@ -65,13 +85,18 @@ export const HEADROOM_VENV = path.join(UV_DIR, 'tools', 'headroom-ai');
 export const PATH_PREPEND = [
   path.join(DATA_DIR, 'bin'),
   path.join(RUNTIME_DIR, 'bin'),
-  path.join(RUNTIME_DIR, 'hermes', 'git', 'cmd'),
-  // `cmd\` only has git.exe and friends; `bin\` is the actual MSYS layer
-  // (bash.exe, sh.exe, coreutils). Without it on PATH, `bash` falls through to
-  // whatever Windows itself provides (System32\bash.exe, a WSL launcher that
-  // rejects Windows-style paths), which breaks any plugin or hook that shells
-  // out to bash on a machine with WSL installed.
-  path.join(RUNTIME_DIR, 'hermes', 'git', 'bin'),
+  // Bundled Git for Windows (MSYS bash/coreutils + git.exe) so `bash` and
+  // `git` never fall through to a WSL stub or a missing host install. macOS
+  // ships both already (Xcode CLT), so this block is Windows-only.
+  ...(IS_WIN ? [
+    path.join(RUNTIME_DIR, 'hermes', 'git', 'cmd'),
+    // `cmd\` only has git.exe and friends; `bin\` is the actual MSYS layer
+    // (bash.exe, sh.exe, coreutils). Without it on PATH, `bash` falls through to
+    // whatever Windows itself provides (System32\bash.exe, a WSL launcher that
+    // rejects Windows-style paths), which breaks any plugin or hook that shells
+    // out to bash on a machine with WSL installed.
+    path.join(RUNTIME_DIR, 'hermes', 'git', 'bin'),
+  ] : []),
   path.join(UV_DIR, 'bin'),
   path.join(DATA_DIR, '.local', 'bin'),
 ].filter((dir) => existsSync(dir));

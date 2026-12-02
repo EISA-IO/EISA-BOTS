@@ -1,0 +1,205 @@
+// Fetches every runtime dependency Eisa Bots needs, for whichever OS this
+// runs on. Run this once after cloning (or pulling) the repo:
+//
+//   npm install && npm run bootstrap
+//
+// Nothing here is committed to git: the agent binaries, ffmpeg/yt-dlp,
+// whisper.cpp and its compiler toolchain are all multi-hundred-MB platform
+// binaries, so git carries only this recipe and `npm run bootstrap`
+// reproduces the runtime/ and data/ trees on any machine.
+//
+// Windows paths and commands here are verified (this is where Eisa Bots is
+// actually developed and run today). The Mac branches are the foundation
+// for continuing development on real Mac hardware: the exact fetch
+// commands are verified against the real npm registry / GitHub releases,
+// but the resulting binaries have not been run on a Mac yet.
+
+import { execFileSync } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const LITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const HYDRA_ROOT = path.resolve(LITE, '..');
+const RUNTIME = path.join(HYDRA_ROOT, 'runtime');
+const DATA = path.join(HYDRA_ROOT, 'data');
+const TMP = path.join(os.tmpdir(), 'eisa-bots-bootstrap');
+
+const PLATFORM = process.platform; // 'win32' | 'darwin'
+const ARCH = process.arch; // 'x64' | 'arm64'
+const IS_WIN = PLATFORM === 'win32';
+const IS_MAC = PLATFORM === 'darwin';
+
+if (!IS_WIN && !IS_MAC) {
+  console.error(`Unsupported platform: ${PLATFORM}. Eisa Bots targets Windows and macOS only.`);
+  process.exit(1);
+}
+
+mkdirSync(RUNTIME, { recursive: true });
+mkdirSync(DATA, { recursive: true });
+mkdirSync(path.join(DATA, 'bin'), { recursive: true });
+rmSync(TMP, { recursive: true, force: true });
+mkdirSync(TMP, { recursive: true });
+
+const log = (/** @type {string} */ msg) => console.log(`\n[bootstrap] ${msg}`);
+const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {import('node:child_process').ExecFileSyncOptions} */ opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
+
+/** Downloads a URL to a local file with plain https (no extra dependency). */
+async function download(/** @type {string} */ url, /** @type {string} */ dest) {
+  const res = await fetch(url, { redirect: 'follow' });
+  if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`);
+  const buf = Buffer.from(await res.arrayBuffer());
+  const fs = await import('node:fs');
+  fs.writeFileSync(dest, buf);
+}
+
+/** npm pack a package into TMP and return the extracted `package/` dir. */
+function npmPack(/** @type {string} */ spec) {
+  const before = new Set(readdirSync(TMP));
+  run('npm', ['pack', spec], { cwd: TMP });
+  const tgz = readdirSync(TMP).find((f) => !before.has(f) && f.endsWith('.tgz'));
+  if (!tgz) throw new Error(`npm pack ${spec} produced no tarball`);
+  const dir = path.join(TMP, tgz.replace(/\.tgz$/, ''));
+  mkdirSync(dir, { recursive: true });
+  run('tar', ['-xzf', path.join(TMP, tgz), '-C', dir]);
+  return path.join(dir, 'package');
+}
+
+// ---------------------------------------------------------------------------
+log('1/6 npm install (Eisa Bots app dependencies)');
+run('npm', ['install'], { cwd: LITE });
+
+// ---------------------------------------------------------------------------
+log('2/6 Claude Code and Codex native binaries');
+{
+  const claudeDir = path.join(RUNTIME, 'agents', 'claude');
+  mkdirSync(claudeDir, { recursive: true });
+  if (IS_WIN) {
+    const pkg = npmPack('@anthropic-ai/claude-code-win32-x64@latest');
+    cpSync(path.join(pkg, 'claude.exe'), path.join(claudeDir, 'claude.exe'));
+  } else {
+    const spec = ARCH === 'arm64' ? '@anthropic-ai/claude-code-darwin-arm64@latest' : '@anthropic-ai/claude-code-darwin-x64@latest';
+    const pkg = npmPack(spec);
+    cpSync(path.join(pkg, 'claude'), path.join(claudeDir, 'claude'));
+    chmodSync(path.join(claudeDir, 'claude'), 0o755);
+  }
+
+  const codexDir = path.join(RUNTIME, 'agents', 'codex', 'vendor');
+  if (IS_WIN) {
+    const pkg = npmPack('@openai/codex-win32-x64@latest');
+    const target = 'x86_64-pc-windows-msvc';
+    cpSync(path.join(pkg, 'vendor', target), path.join(codexDir, target), { recursive: true });
+  } else {
+    const target = ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
+    // Codex's Mac/Linux builds are published as version suffixes of the base
+    // package, not separate package names (verified against the registry).
+    const version = JSON.parse(run('npm', ['view', '@openai/codex', 'version', '--json'], { stdio: 'pipe' }).toString());
+    const pkg = npmPack(`@openai/codex@${version}-darwin-${ARCH}`);
+    cpSync(path.join(pkg, 'vendor', target), path.join(codexDir, target), { recursive: true });
+    for (const bin of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) {
+      const p = path.join(codexDir, target, bin);
+      if (existsSync(p)) chmodSync(p, 0o755);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+log('3/6 FFmpeg and yt-dlp');
+{
+  if (IS_WIN) {
+    if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
+      console.log('  ffmpeg.exe missing: install from https://www.gyan.dev/ffmpeg/builds/ (full_build) into data/bin/');
+    }
+    await download(
+      'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe',
+      path.join(DATA, 'bin', 'yt-dlp.exe'),
+    );
+  } else {
+    // Verified download names from ffmpeg's and yt-dlp's own release pages.
+    if (!existsSync(path.join(DATA, 'bin', 'ffmpeg'))) {
+      console.log('  No portable static ffmpeg fetched for Mac yet — run `brew install ffmpeg` or see https://evermeet.cx/ffmpeg/ and place the binary at data/bin/ffmpeg.');
+    }
+    await download(
+      'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos',
+      path.join(DATA, 'bin', 'yt-dlp'),
+    );
+    chmodSync(path.join(DATA, 'bin', 'yt-dlp'), 0o755);
+  }
+}
+
+// ---------------------------------------------------------------------------
+log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+{
+  const videoEditor = path.join(RUNTIME, 'video-editor');
+  mkdirSync(videoEditor, { recursive: true });
+  const whisperDir = path.join(videoEditor, 'whisper.cpp');
+  if (!existsSync(whisperDir)) {
+    run('git', ['clone', '--depth', '1', 'https://github.com/ggml-org/whisper.cpp.git', whisperDir]);
+  }
+  const cliOut = path.join(whisperDir, 'build', 'bin', IS_WIN ? 'whisper-cli.exe' : 'whisper-cli');
+  if (!existsSync(cliOut)) {
+    if (IS_WIN) {
+      // Windows ships no compiler: fetch a portable GCC (w64devkit) + CMake, same as
+      // the working Windows build in this repo's history.
+      const toolchain = path.join(videoEditor, 'toolchain');
+      const gcc = path.join(toolchain, 'w64devkit', 'w64devkit', 'bin', 'gcc.exe');
+      if (!existsSync(gcc)) {
+        console.log('  Fetching portable GCC (w64devkit) + CMake...');
+        mkdirSync(toolchain, { recursive: true });
+        await download('https://github.com/skeeto/w64devkit/releases/latest/download/w64devkit-x64-2.11.0.7z.exe', path.join(toolchain, 'w64devkit.exe'));
+        run(path.join(toolchain, 'w64devkit.exe'), ['-y', `-o${path.join(toolchain, 'w64devkit')}`]);
+        await download('https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip', path.join(toolchain, 'cmake.zip'));
+        run('tar', ['-xf', path.join(toolchain, 'cmake.zip'), '-C', toolchain]);
+      }
+      const cmake = path.join(toolchain, 'cmake-4.5.1-windows-x86_64', 'bin', 'cmake.exe');
+      const binDir = path.join(toolchain, 'w64devkit', 'w64devkit', 'bin');
+      const envPath = `${binDir};${path.join(toolchain, 'cmake-4.5.1-windows-x86_64', 'bin')};${process.env.PATH}`;
+      run(cmake, ['-B', 'build', '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release', '-DWHISPER_SDL2=OFF'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
+      run(cmake, ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
+    } else {
+      // macOS ships clang via Xcode Command Line Tools (`xcode-select --install`
+      // if missing) and cmake via `brew install cmake` — unverified here, no Mac
+      // to run this branch on, but these are whisper.cpp's own documented
+      // Mac build requirements.
+      console.log('  Building whisper.cpp with the system toolchain (requires: xcode-select --install, brew install cmake)...');
+      run('cmake', ['-B', 'build', '-DCMAKE_BUILD_TYPE=Release'], { cwd: whisperDir });
+      run('cmake', ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir });
+    }
+  }
+  const modelsDir = path.join(whisperDir, 'models');
+  mkdirSync(modelsDir, { recursive: true });
+  const model = path.join(modelsDir, 'ggml-base.en.bin');
+  if (!existsSync(model)) {
+    log('  Downloading the base.en caption model (~140 MB)...');
+    await download('https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin', model);
+  }
+}
+
+// ---------------------------------------------------------------------------
+log('5/6 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+{
+  const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
+  mkdirSync(remotionProject, { recursive: true });
+  const pkgJson = path.join(remotionProject, 'package.json');
+  if (!existsSync(pkgJson)) {
+    const fs = await import('node:fs');
+    fs.writeFileSync(pkgJson, JSON.stringify({ name: 'eisa-remotion-ref', private: true, version: '1.0.0' }, null, 2));
+  }
+  run('npm', ['install', '--no-fund', '--no-audit', 'remotion', '@remotion/cli', '@remotion/renderer'], { cwd: remotionProject });
+}
+
+// ---------------------------------------------------------------------------
+log('6/6 HyperFrames Claude Code plugin');
+{
+  const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
+  const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
+  try {
+    run(claudeExe, ['plugin', 'marketplace', 'add', 'heygen-com/hyperframes'], { env });
+    run(claudeExe, ['plugin', 'install', 'hyperframes@hyperframes'], { env });
+  } catch {
+    console.log('  HyperFrames plugin install failed or was already present — check with `claude plugin list`.');
+  }
+}
+
+log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');

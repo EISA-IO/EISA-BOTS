@@ -9,7 +9,9 @@
     "start": "electron .",
     "check": "tsc -p jsconfig.json",
     "test": "node --test \"test/*.test.js\"",
-    "package": "node scripts/package.js"
+    "package": "node scripts/package.js",
+    "package:mac": "node scripts/package-mac.js",
+    "bootstrap": "node scripts/bootstrap.mjs"
   },
   "dependencies": {
     "@xterm/addon-fit": "0.11.0",
