@@ -35,7 +35,7 @@ process.env.HYDRA_ROOT = HYDRA_ROOT;
 const { HYDRA_ROOT: appRoot } = await import('../src/main/paths.js');
 if (path.resolve(appRoot) !== HYDRA_ROOT) throw new Error(`App modules resolved ${appRoot}, not ${HYDRA_ROOT}`);
 const { baseEnvironment } = await import('../src/main/agents.js');
-const { hermesInstalled } = await import('../src/main/hermes.js');
+const { hermesEnvironment, hermesLaunch } = await import('../src/main/hermes.js');
 
 const PLATFORM = process.platform; // 'win32' | 'darwin'
 const ARCH = process.arch; // 'x64' | 'arm64'
@@ -460,6 +460,13 @@ log('10/11 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
   if (!(existsSync(claudeSettings) && readFileSync(claudeSettings, 'utf8').includes('rtk hook'))) {
     // Writes the PreToolUse hook, RTK.md and CLAUDE.md's @RTK.md into data/.claude.
     run(rtk, ['init', '-g', '--auto-patch'], { env, cwd: DATA });
+    if (IS_WIN) {
+      // Claude Code on Windows also has a PowerShell tool; rtk init only hooks Bash.
+      const settings = JSON.parse(readFileSync(claudeSettings, 'utf8'));
+      const entry = settings.hooks.PreToolUse.find((/** @type {any} */ e) => JSON.stringify(e.hooks).includes('rtk hook claude'));
+      entry.matcher = 'Bash|PowerShell';
+      writeFileSync(claudeSettings, `${JSON.stringify(settings, null, 2)}\n`);
+    }
   }
   const uv = path.join(DATA, 'bin', `uv${exe}`);
   if (!existsSync(uv)) await fetchBinaries(`https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${target}.${archiveExt}`, [`uv${exe}`, `uvx${exe}`]);
@@ -476,22 +483,24 @@ log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
     run('git', ['-C', hermesDir, 'fetch', '-q', '--depth', '1', 'https://github.com/NousResearch/hermes-agent.git', HERMES_COMMIT]);
     run('git', ['-C', hermesDir, '-c', 'core.longpaths=true', 'checkout', '-q', 'FETCH_HEAD']);
   }
-  if (!hermesInstalled()) {
-    // Hermes' own setup: a pinned, sha256-checked uv, then its pm tool
-    // installs Python and every dependency into the tool store Eisa reads.
-    // Without Eisa's UV_* settings: Hermes runs its own pinned uv with
-    // --managed-python, which uv rejects alongside UV_PYTHON_PREFERENCE.
-    const env = {
-      ...Object.fromEntries(Object.entries(baseEnvironment()).filter(([key]) => !key.toUpperCase().startsWith('UV_'))),
-      HERMES_RUNTIME_DIR: path.join(RUNTIME, 'hermes-agent-tools'),
-    };
-    if (IS_WIN) {
-      const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(hermesDir, 'setup-hermes.ps1'), '-RuntimeOnly'], { env, cwd: hermesDir });
-    } else {
-      run('bash', [path.join(hermesDir, 'setup-hermes.sh'), '--runtime-only'], { env, cwd: hermesDir });
-    }
+  // Hermes' own setup: a pinned, sha256-checked uv, then its pm tool installs
+  // Python and every dependency into the tool store Eisa reads. Idempotent,
+  // so it always runs and also completes a half-finished install. The app's
+  // own Hermes environment drops any HERMES_* a parent Hydra exported (its
+  // HERMES_HOME pointed this at another install) and keeps AppData inside
+  // Eisa's Hermes home; UV_* is dropped because Hermes runs its own uv with
+  // --managed-python, which uv rejects alongside UV_PYTHON_PREFERENCE.
+  const env = Object.fromEntries(Object.entries(hermesEnvironment(baseEnvironment()))
+    .filter(([key]) => !key.toUpperCase().startsWith('UV_')));
+  if (IS_WIN) {
+    const powershell = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    run(powershell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(hermesDir, 'setup-hermes.ps1'), '-RuntimeOnly'], { env, cwd: hermesDir });
+  } else {
+    run('bash', [path.join(hermesDir, 'setup-hermes.sh'), '--runtime-only'], { env, cwd: hermesDir });
   }
+  // Prove it starts the way Eisa starts it.
+  const spec = await hermesLaunch(['--version'], baseEnvironment());
+  run(spec.file, spec.args, { env: spec.env, timeout: 120_000 });
 }
 
 log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');
