@@ -247,9 +247,19 @@ log('6/6 HyperFrames Claude Code plugin');
   // plugin install itself failed.
   try {
     const marketplaceDir = path.join(DATA, '.claude', 'plugins', 'marketplaces', 'hyperframes');
-    if (existsSync(marketplaceDir)) run('git', ['lfs', 'pull'], { cwd: marketplaceDir });
+    if (existsSync(marketplaceDir)) {
+      // No TTY here to answer a credential prompt, so a stalled auth/network
+      // negotiation (found by running this end to end) would otherwise hang
+      // forever: force non-interactive auth and a hard timeout so it fails
+      // fast instead.
+      run('git', ['lfs', 'pull'], {
+        cwd: marketplaceDir,
+        timeout: 180_000,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
+      });
+    }
   } catch {
-    console.log('  git lfs pull failed (is git-lfs installed?) — HyperFrames\' own media assets may be missing.');
+    console.log('  git lfs pull failed or timed out (network/auth issue, or git-lfs not installed) — HyperFrames\' own media assets may be missing.');
   }
 }
 
