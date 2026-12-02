@@ -1,0 +1,176 @@
+// What each terminal kind runs, and the environment every terminal shares.
+//
+// The environment mirrors Hydra's portable setup (HOME, CLAUDE_CONFIG_DIR,
+// CODEX_HOME all inside data/), which is what makes the existing login,
+// skills, plugins and hooks apply to terminals started from Lite.
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import {
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
+} from './paths.js';
+import { readHydraSettings } from './settings.js';
+
+/**
+ * @typedef {object} AgentInfo
+ * @property {string} id
+ * @property {string} label
+ * @property {string} glyph      One or two characters shown on the pane badge.
+ * @property {boolean} available
+ * @property {string} [model]    Model the next spawn will use, for display.
+ */
+
+/**
+ * @typedef {object} LaunchSpec
+ * @property {string} file
+ * @property {string[]} args
+ * @property {Record<string, string>} env
+ */
+
+const GIT_BASH = path.join(RUNTIME_DIR, 'hermes', 'git', 'bin', 'bash.exe');
+const SYSTEM_ROOT = process.env.SystemRoot ?? 'C:\\Windows';
+const PWSH = findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+// Session markers a parent Claude Code (or Electron) leaves in the
+// environment when it launched Lite. A fresh agent inheriting them thinks it
+// is a nested child session: CLAUDECODE warns about nesting and
+// CLAUDE_CODE_CHILD_SESSION turns transcript saving off.
+const STRIPPED_ENV = new Set([
+  'CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_EFFORT',
+  'CLAUDE_CODE_CHILD_SESSION', 'CLAUDE_CODE_SESSION_ID', 'CLAUDE_CODE_SESSION_ATTENDED',
+  'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE_EXECPATH', 'CLAUDE_CODE_SSE_PORT',
+  'CLAUDE_CODE_MESSAGING_SOCKET', 'CLAUDE_CODE_MESSAGING_TOKEN',
+  'ELECTRON_RUN_AS_NODE', 'ELECTRON_NO_ATTACH_CONSOLE',
+]);
+
+/** @returns {Record<string, string>} */
+export function baseEnvironment() {
+  /** @type {Record<string, string>} */
+  const env = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && !STRIPPED_ENV.has(key.toUpperCase())) env[key] = value;
+  }
+  const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
+  const inherited = env[pathKey] ?? '';
+  delete env[pathKey];
+  Object.assign(env, {
+    PATH: [...PATH_PREPEND, inherited].join(';'),
+    HOME: DATA_DIR,
+    USERPROFILE: DATA_DIR,
+    CLAUDE_CONFIG_DIR: CLAUDE_DIR,
+    CODEX_HOME: CODEX_DIR,
+    XDG_CONFIG_HOME: path.join(DATA_DIR, '.config'),
+    XDG_DATA_HOME: path.join(DATA_DIR, '.local', 'share'),
+    NPM_CONFIG_CACHE: path.join(DATA_DIR, 'npm-cache'),
+    // Hydra updates the bundled agents in place; their own updaters would
+    // stack ~250 MB copies under data/ and then run those instead.
+    DISABLE_AUTOUPDATER: '1',
+    // Stop cmd resolving tools from the working folder before PATH.
+    NoDefaultCurrentDirectoryInExePath: '1',
+    // `headroom update` and any uv command run from a terminal stay in data/.
+    UV_TOOL_DIR: path.join(UV_DIR, 'tools'),
+    UV_TOOL_BIN_DIR: path.join(UV_DIR, 'bin'),
+    UV_PYTHON_INSTALL_DIR: path.join(UV_DIR, 'python'),
+    UV_PYTHON_BIN_DIR: path.join(UV_DIR, 'bin'),
+    UV_CACHE_DIR: path.join(UV_DIR, 'cache'),
+    UV_PYTHON_PREFERENCE: 'only-managed',
+    UV_NO_MODIFY_PATH: '1',
+    COLORTERM: 'truecolor',
+    TERM_PROGRAM: 'hydra-lite',
+  });
+  return env;
+}
+
+/** @returns {AgentInfo[]} */
+export function listAgents() {
+  const settings = readHydraSettings();
+  return [
+    { id: 'claude', label: 'Claude Code', glyph: 'C', available: existsSync(CLAUDE_EXE), model: claudeModel(settings) },
+    { id: 'codex', label: 'Codex', glyph: 'X', available: existsSync(CODEX_EXE), model: settings.get('codexModel') },
+    { id: 'pwsh', label: 'PowerShell', glyph: '>', available: true },
+    { id: 'bash', label: 'Git Bash', glyph: '$', available: existsSync(GIT_BASH) },
+  ];
+}
+
+/**
+ * @param {string} agentId
+ * @param {string} folder
+ * @param {{ headroomUrl?: string }} options
+ * @returns {LaunchSpec}
+ */
+export function launchSpec(agentId, folder, options) {
+  const settings = readHydraSettings();
+  const env = baseEnvironment();
+  const perm = settings.get('perm') ?? '';
+  /** @type {string[]} */
+  const args = [];
+
+  switch (agentId) {
+    case 'claude': {
+      const model = claudeModel(settings);
+      if (model) args.push('--model', model);
+      const effort = settings.get('claudeEffort');
+      if (effort) args.push('--effort', effort.toLowerCase());
+      args.push(...claudePermissionArgs(perm));
+      if (options.headroomUrl) env.ANTHROPIC_BASE_URL = options.headroomUrl;
+      return { file: CLAUDE_EXE, args, env };
+    }
+    case 'codex': {
+      // Same as full Hydra: the only hooks are the Hydra-managed block in
+      // data/.codex/config.toml, so skip Codex's per-hook trust prompt.
+      args.push('-C', folder, '--dangerously-bypass-hook-trust');
+      // config.toml's own model_provider may name Hydra's local Ollama setup,
+      // which needs a proxy Lite does not run. Pin OpenAI on the command line,
+      // as full Hydra does; other providers keep config.toml's choice.
+      const model = settings.get('codexModel');
+      if ((settings.get('codexProvider') ?? 'openai') === 'openai') {
+        args.push('-c', 'model_provider="openai"');
+        if (model) args.push('--model', model);
+      }
+      const effort = settings.get('codexEffort');
+      if (effort) args.push('-c', `model_reasoning_effort="${effort.toLowerCase()}"`);
+      args.push(...codexPermissionArgs(perm));
+      return { file: CODEX_EXE, args, env };
+    }
+    case 'bash':
+      return { file: GIT_BASH, args: ['--login', '-i'], env: { ...env, CHERE_INVOKING: '1' } };
+    case 'pwsh':
+      return { file: PWSH, args: ['-NoLogo'], env };
+    default:
+      throw new Error(`Unknown agent: ${agentId}`);
+  }
+}
+
+/**
+ * Only native Anthropic model ids. Local and OpenRouter models need Hydra's
+ * provider bridge, which Lite does not carry; Claude then uses its own default.
+ * @param {Map<string, string>} settings
+ */
+function claudeModel(settings) {
+  const model = settings.get('claudeModel') ?? settings.get('model') ?? '';
+  return /^(claude-|opus|sonnet|haiku|fable)/i.test(model) ? model : undefined;
+}
+
+/** @param {string} perm */
+function claudePermissionArgs(perm) {
+  if (perm.startsWith('Bypass')) return ['--dangerously-skip-permissions'];
+  if (perm.startsWith('Plan')) return ['--permission-mode', 'plan'];
+  if (perm.startsWith('Accept')) return ['--permission-mode', 'acceptEdits'];
+  return [];
+}
+
+/** @param {string} perm */
+function codexPermissionArgs(perm) {
+  if (perm.startsWith('Bypass')) return ['--dangerously-bypass-approvals-and-sandbox'];
+  if (perm.startsWith('Plan')) return ['--sandbox', 'read-only', '--ask-for-approval', 'on-request'];
+  if (perm.startsWith('Accept')) return ['--sandbox', 'workspace-write', '--ask-for-approval', 'never'];
+  return ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'];
+}
+
+/** @param {string} exe */
+function findOnPath(exe) {
+  for (const dir of (process.env.PATH ?? '').split(';')) {
+    if (dir && existsSync(path.join(dir, exe))) return path.join(dir, exe);
+  }
+  return undefined;
+}

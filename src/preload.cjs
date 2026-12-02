@@ -1,0 +1,32 @@
+// The only surface the sandboxed renderer can reach. Every call is a named,
+// typed channel; the renderer never sees ipcRenderer itself.
+'use strict';
+
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+/** @type {import('./renderer/bridge.js').HydraBridge} */
+const bridge = {
+  init: () => ipcRenderer.invoke('app:init'),
+  skills: () => ipcRenderer.invoke('skills:list'),
+  tools: () => ipcRenderer.invoke('tools:status'),
+  savings: () => ipcRenderer.invoke('tools:savings'),
+  setHeadroom: (on) => ipcRenderer.invoke('tools:headroom', on),
+  pickFolder: () => ipcRenderer.invoke('folder:pick'),
+  setFolder: (folder) => ipcRenderer.invoke('folder:set', folder),
+  setDefaultAgent: (agent) => ipcRenderer.invoke('agent:default', agent),
+  memory: () => ipcRenderer.invoke('app:memory'),
+  setRenderer: (renderer) => ipcRenderer.invoke('app:renderer', renderer),
+  readClipboard: () => ipcRenderer.invoke('clipboard:read'),
+  writeClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
+  pathForFile: (file) => webUtils.getPathForFile(file),
+
+  spawn: (request) => ipcRenderer.invoke('pty:spawn', request),
+  write: (id, data) => ipcRenderer.send('pty:write', id, data),
+  resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  ack: (id, bytes) => ipcRenderer.send('pty:ack', id, bytes),
+  kill: (id) => ipcRenderer.send('pty:kill', id),
+  onData: (listener) => { ipcRenderer.on('pty:data', (_event, id, data) => listener(id, data)); },
+  onExit: (listener) => { ipcRenderer.on('pty:exit', (_event, id, code) => listener(id, code)); },
+};
+
+contextBridge.exposeInMainWorld('hydra', bridge);
