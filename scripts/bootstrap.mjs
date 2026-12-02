@@ -45,15 +45,16 @@ mkdirSync(TMP, { recursive: true });
 const log = (/** @type {string} */ msg) => console.log(`\n[bootstrap] ${msg}`);
 const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {import('node:child_process').ExecFileSyncOptions} */ opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
 /**
- * Extracts a .tar.gz/.zip into `dir`. Found by actually running this script:
- * Windows' bundled tar (bsdtar/libarchive) needs `--force-local` for any
- * archive path starting with a drive letter (otherwise it reads `C:` as a
- * `user@host:` remote-shell spec and fails with "Cannot connect to C:"), and
- * separately, passing a drive-letter path to `-C` breaks in a different way
- * even with `--force-local` — so the target directory is set via this
- * process's own `cwd` instead of tar's `-C`.
+ * Extracts a .tar.gz or .zip into `dir`. Found by actually running this
+ * script: a bare 'tar' resolves to Git for Windows' bundled GNU tar (it's
+ * earlier on PATH than Windows' own), which can't read .zip at all and
+ * mishandles any 'C:\...' archive path as a user@host: remote-shell spec.
+ * Windows' real tar is bsdtar (libarchive) at System32\tar.exe — handles
+ * both formats and drive-letter paths with no workarounds needed. macOS's
+ * only tar is already bsdtar, so the bare name is fine there.
  */
-const extractTar = (/** @type {string} */ archive, /** @type {string} */ dir) => run('tar', ['--force-local', '-xf', archive], { cwd: dir });
+const TAR = IS_WIN ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
+const extractTar = (/** @type {string} */ archive, /** @type {string} */ dir) => run(TAR, ['-xf', archive, '-C', dir]);
 /**
  * npm is npm.cmd on Windows — a batch-file shim, not a real executable.
  * Windows' CreateProcess cannot run a .cmd directly at all (confirmed by
