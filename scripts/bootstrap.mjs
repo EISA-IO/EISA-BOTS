@@ -266,11 +266,11 @@ log('6/6 HyperFrames Claude Code plugin');
   try {
     const marketplaceDir = path.join(DATA, '.claude', 'plugins', 'marketplaces', 'hyperframes');
     if (existsSync(marketplaceDir)) {
-      // No TTY here to answer a credential prompt, so a stalled auth/network
-      // negotiation (found by running this end to end) would otherwise hang
-      // forever: force non-interactive auth and a hard timeout so it fails
-      // fast instead.
-      run('git', ['lfs', 'pull'], {
+      // core.longpaths: HyperFrames nests test fixtures past Windows'
+      // 260-char MAX_PATH, and without it `git lfs pull` hung indefinitely
+      // (found by running this end to end). The timeout and non-interactive
+      // auth are a backstop so no future stall can block the bootstrap.
+      run('git', ['-c', 'core.longpaths=true', 'lfs', 'pull'], {
         cwd: marketplaceDir,
         timeout: 180_000,
         env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'Never' },
