@@ -31,21 +31,22 @@ const arch = process.arch === 'arm64' ? 'darwin-arm64' : 'darwin-x64';
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-cpSync(path.join(modules, 'electron', 'dist', 'Electron.app'), appBundle, { recursive: true });
+// verbatimSymlinks: Electron Framework.framework is built from relative
+// symlinks (Versions/Current, Resources); keep them exactly as shipped.
+cpSync(path.join(modules, 'electron', 'dist', 'Electron.app'), appBundle, { recursive: true, verbatimSymlinks: true });
 
 const contents = path.join(appBundle, 'Contents');
-const macos = path.join(contents, 'MacOS');
 const resources = path.join(contents, 'Resources');
 
-// Rebrand the executable itself, Electron -> Eisa Bots.
-execFileSync('mv', [path.join(macos, 'Electron'), path.join(macos, 'Eisa Bots')]);
-
+// The executable stays "Electron": Electron finds its helper apps by that
+// name ("<executable> Helper (GPU).app"), and a renamed executable without
+// renamed helpers crashes on launch ("GPU process isn't usable", found on a
+// real Mac). Finder, the Dock and the menu bar show the bundle name below.
 // Info.plist is XML; swap the known keys with simple text replacement
 // instead of pulling in a plist-parsing dependency for four fields.
 const plistPath = path.join(contents, 'Info.plist');
 let plist = readFileSync(plistPath, 'utf8');
 plist = plist
-  .replace(/(<key>CFBundleExecutable<\/key>\s*<string>)Electron(<\/string>)/, '$1Eisa Bots$2')
   .replace(/(<key>CFBundleName<\/key>\s*<string>)Electron(<\/string>)/, '$1Eisa Bots$2')
   .replace(/(<key>CFBundleDisplayName<\/key>\s*<string>)Electron(<\/string>)/, '$1Eisa Bots$2')
   .replace(/(<key>CFBundleIdentifier<\/key>\s*<string>)[^<]+(<\/string>)/, '$1com.eisabots.app$2')
@@ -88,5 +89,9 @@ copyPackage('node-pty', ['package.json', 'LICENSE', 'lib', `prebuilds/${arch}`])
 // terminal fails with "posix_spawnp failed".
 chmodSync(path.join(app, 'node_modules', 'node-pty', 'prebuilds', arch, 'spawn-helper'), 0o755);
 
+// The edits above break the bundle's signature seal; Apple Silicon will not
+// run helpers from a bundle whose seal no longer matches. Re-sign ad hoc.
+execFileSync('codesign', ['--force', '--deep', '--sign', '-', appBundle], { stdio: 'inherit' });
+
 console.log(`Packaged ${appBundle}`);
-console.log('Unsigned: Gatekeeper will block it on another Mac until it is codesigned and notarized.');
+console.log('Signed ad hoc only: Gatekeeper blocks it on another Mac until it is signed with a Developer ID and notarized.');

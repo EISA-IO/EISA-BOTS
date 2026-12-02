@@ -67,7 +67,7 @@ jobs:
 
       - name: Use the packaged Mac app
         working-directory: lite
-        run: node scripts/ui-smoke.mjs "../Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS/Eisa Bots"
+        run: node scripts/ui-smoke.mjs "../Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS/Electron"
 
   windows:
     runs-on: windows-2025

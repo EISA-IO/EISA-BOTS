@@ -155,6 +155,6 @@ To continue on an actual Mac:
    if bootstrap says they're missing.
 3. `npm start` and use the app: the window and its terminals (node-pty, the
    default `$SHELL`) are the part not yet exercised on a Mac.
-4. `npm run package:mac` builds `Eisa-Bots-mac\Eisa Bots.app`, unsigned —
-   Gatekeeper blocks an unsigned app on any Mac but the one that built it
-   until it's codesigned and notarized with an Apple Developer ID.
+4. `npm run package:mac` builds `Eisa-Bots-mac\Eisa Bots.app`, signed ad hoc
+   only — Gatekeeper blocks it on any Mac but the one that built it until
+   it's signed and notarized with an Apple Developer ID.
