@@ -15,7 +15,7 @@
 // but the resulting binaries have not been run on a Mac yet.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -252,15 +252,24 @@ log('5/9 Remotion (npm-installed reference project for HyperFrames\' Remotion br
 }
 
 // ---------------------------------------------------------------------------
-log('6/9 HyperFrames Claude Code plugin');
+log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
-  try {
-    run(claudeExe, ['plugin', 'marketplace', 'add', 'heygen-com/hyperframes'], { env });
-    run(claudeExe, ['plugin', 'install', 'hyperframes@hyperframes'], { env });
-  } catch {
-    console.log('  HyperFrames plugin install failed or was already present — check with `claude plugin list`.');
+  const PLUGINS = [
+    ['heygen-com/hyperframes', 'hyperframes@hyperframes'],
+    ['JuliusBrussee/caveman', 'caveman@caveman'],
+    ['thedotmack/claude-mem', 'claude-mem@thedotmack'],
+    ['elementalsouls/Claude-BugHunter', 'claude-bughunter@elementalsouls'],
+    ['mjmirza/app-store-compliance', 'app-store-compliance@app-store-compliance-marketplace'],
+  ];
+  for (const [marketplace, plugin] of PLUGINS) {
+    try {
+      run(claudeExe, ['plugin', 'marketplace', 'add', marketplace], { env });
+      run(claudeExe, ['plugin', 'install', plugin], { env });
+    } catch {
+      console.log(`  ${plugin} install failed or was already present — check with \`claude plugin list\`.`);
+    }
   }
   // The marketplace clone checks out its large media files (changelog-video's
   // sample assets etc.) as Git LFS pointers, not their actual content, since
@@ -299,6 +308,16 @@ log('7/9 Eisa Bots\' own skills and command shims');
     const dest = path.join(DATA, 'bin', entry.name);
     cpSync(path.join(bundled, 'bin', entry.name), dest, { recursive: true });
     if (!IS_WIN && entry.isFile()) chmodSync(dest, 0o755);
+  }
+  // The `cbh` shim runs Claude-BugHunter's pure-Python CLI from a copy of the
+  // installed plugin's package, so it survives the plugin updating or moving.
+  try {
+    const installed = JSON.parse(readFileSync(path.join(DATA, '.claude', 'plugins', 'installed_plugins.json'), 'utf8'));
+    const cbhSrc = path.join(installed.plugins['claude-bughunter@elementalsouls'][0].installPath, 'cbh');
+    rmSync(path.join(DATA, 'bin', 'cbh-pkg'), { recursive: true, force: true });
+    cpSync(cbhSrc, path.join(DATA, 'bin', 'cbh-pkg', 'cbh'), { recursive: true });
+  } catch {
+    console.log('  Claude-BugHunter plugin not installed, so the `cbh` CLI is unavailable.');
   }
 }
 

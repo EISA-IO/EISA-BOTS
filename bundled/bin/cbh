@@ -1,0 +1,8 @@
+#!/bin/sh
+# cbh - Claude-BugHunter CLI (github.com/elementalsouls/Claude-BugHunter).
+# bash/macOS twin of cbh.cmd; bootstrap copies the package into cbh-pkg/cbh.
+here=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$here/cbh-pkg" PYTHONDONTWRITEBYTECODE=1
+py="$here/../../runtime/hermes/python/cpython-3.11-windows-x86_64-none/python.exe"
+[ -f "$py" ] || py=$(command -v python3 || command -v python)
+exec "$py" -X utf8 -m cbh.cli "$@"

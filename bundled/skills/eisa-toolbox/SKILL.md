@@ -1,6 +1,6 @@
 ---
 name: eisa-toolbox
-description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, RTK, Caveman, Headroom or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
 ---
 
 # Eisa Bots toolbox
@@ -19,7 +19,7 @@ In any Claude terminal, pick one:
 3. **Describe the job** ("design a landing page", "critique this page",
    "help me make a video"). Claude picks the matching skill from its description.
 
-The command-line tools (`impeccable`, `whisper-transcribe`, `ffmpeg`,
+The command-line tools (`impeccable`, `whisper-transcribe`, `cbh`, `ffmpeg`,
 `ffprobe`, `yt-dlp`, `rtk`) are on PATH in every Eisa terminal: PowerShell,
 cmd, bash, and Claude's own Bash tool.
 
@@ -36,10 +36,14 @@ cmd, bash, and Claude's own Bash tool.
 | Cut, join, convert media | FFmpeg | `ffmpeg`, `ffprobe` |
 | Download a reference video | yt-dlp | `yt-dlp <url>` |
 | Video as a React project | Remotion | `npx create-video`, then `npx remotion studio` |
+| Authorized bug bounty / pentest work | Claude-BugHunter | `/scope <target>` first, then `/recon`, `/hunt` |
+| Check a mobile app before store submission | app-store-compliance | `/app-store-compliance:app-store-audit <project path>` |
+| Recall past sessions, plan, hand off | claude-mem | `/claude-mem:mem-search <question>` |
 | Careful, minimal code changes | Karpathy guidelines | `/karpathy-guidelines` |
 | Smaller shell output | RTK | automatic; `rtk gain` shows savings |
 | Shorter replies | Caveman | on by default; `/caveman-help` |
 | Context compression proxy | Headroom | the Headroom chip in the title bar |
+| Replies shaped for an ADHD reader | i-have-adhd | `/i-have-adhd` |
 
 ## Design: Hallmark or Impeccable?
 
@@ -136,6 +140,51 @@ your style (brand sheet), cut, captions, storyboard review, render.
 | `yt-dlp <url>` | `-o "References/%(id)s.%(ext)s"` saves into the project's References folder |
 | Remotion | React video. Scaffold with `npx create-video`, then `npx remotion studio`, `npx remotion render`. A ready install sits in `runtime/video-editor/remotion-project`. |
 
+## Security: Claude-BugHunter
+
+For authorized testing only: a bug bounty program's scope, or a pentest you
+have written permission for. Every flow starts with a scope check.
+
+| Command | What it does |
+| --- | --- |
+| `/scope <target>` | Mandatory pre-flight: is this asset in scope? Default-deny. |
+| `/recon <target>` | Subdomains, live hosts, URL crawl, ranked attack surface |
+| `/surface <target>` | Ranked attack surface from the recon results |
+| `/hunt <target>` | Active hunting; asks Red Team or WAPT track, loads matching `hunt-*` skills |
+| `/autopilot <target>` | Scope → recon → rank → hunt → validate → report, with checkpoints |
+| `/chain` | Combine findings into a higher-severity chain (IDOR→ATO, SSRF→cloud metadata) |
+| `/triage`, `/validate` | Quick and full gates that kill weak findings before you report |
+| `/report` | Submission-ready report (HackerOne, Bugcrowd, Intigriti, Immunefi), CVSS 3.1 |
+| `/intel`, `/diff`, `/pickup` | CVEs and disclosed reports for a target; what changed since last recon; resume a past hunt |
+| `/web3-audit`, `/token-scan` | Smart-contract audit checklist; token rug-pull scan |
+
+About 80 `claude-bughunter:hunt-*` skills (XSS, SSRF, IDOR, OAuth, GraphQL,
+JWT...) load automatically through `/hunt`. The `cbh` CLI runs the
+deterministic parts without an agent:
+`cbh scope`, `cbh recon <target>`, `cbh surface <target>`, `cbh diff <target>`,
+`cbh classify <url>`, `cbh triage <finding.md>`, `cbh report`.
+
+## Mobile release: app-store-compliance
+
+`/app-store-compliance:app-store-audit <project path>` audits an iOS or
+Android project against Apple App Store and Google Play rejection rules
+before you submit. `/app-store-compliance:app-store-compliance` runs the
+same audit when you describe the app instead.
+
+## Memory: claude-mem
+
+claude-mem records every session automatically, and the start of each new
+session shows recent context.
+
+| Command | What it does |
+| --- | --- |
+| `/claude-mem:mem-search <question>` | Find past decisions, fixes and context across sessions |
+| `/claude-mem:make-plan <task>` | Phased implementation plan; `/claude-mem:do` executes it with subagents |
+| `/claude-mem:handoff` | Writes `HANDOFF.md` so a fresh session can continue the work |
+| `/claude-mem:learn-codebase` | Reads a new project in full before you start |
+| `/claude-mem:smart-explore` | Structural code search that reads less of each file |
+| `/claude-mem:timeline-report` | Narrative history of a project from its memory |
+
 ## Working style and token savers
 
 | Tool | What it does | Options |
@@ -144,6 +193,7 @@ your style (brand sheet), cut, captions, storyboard review, render.
 | RTK | Compresses shell output before Claude reads it; a hook adds it automatically | `rtk gain`, `rtk gain --history`, `rtk discover` |
 | Caveman | Terse replies with all technical detail kept | `/caveman-help` lists the modes; say "normal mode" to stop |
 | Headroom | Compresses context through a local proxy (port 8787, about 150 MB RAM) | Click its chip in the title bar; new Claude terminals use it |
+| i-have-adhd | Leads with the next action, numbers steps, restates state, cuts tangents | `/i-have-adhd` to turn on for the session |
 
 The green "saved" button in the title bar adds up what these tools measured.
 

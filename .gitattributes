@@ -4,3 +4,4 @@ bundled/bin/impeccable text eol=lf
 bundled/bin/whisper-transcribe text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
+bundled/bin/cbh text eol=lf

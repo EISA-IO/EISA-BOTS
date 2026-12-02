@@ -67,6 +67,9 @@ built-in tool does, its options, and how to start it. In short:
 | Impeccable: refine or review an existing UI | `/impeccable init` once per project, then `/impeccable critique <target>` (24 commands) |
 | Impeccable CLI: AI-slop scan, no agent needed | `impeccable detect <dir, file or url>` |
 | Video editor (HyperFrames, FFmpeg, Whisper, yt-dlp, Remotion) | `/eisa-video-editor` |
+| Claude-BugHunter: authorized bug bounty / pentest | `/scope <target>`, `/recon`, `/hunt`; `cbh` CLI |
+| App store pre-submission audit | `/app-store-compliance:app-store-audit <path>` |
+| claude-mem: cross-session memory | `/claude-mem:mem-search <question>` |
 
 `Ctrl+Shift+S` lists every skill; Enter types it into the focused terminal.
 
@@ -104,8 +107,9 @@ separate processes and not counted.
 npm install           # this app's own JS dependencies
 npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (Claude Code + Codex native binaries, ffmpeg/yt-dlp,
-                        # whisper.cpp built from source, the HyperFrames
-                        # Claude plugin, Hallmark, Impeccable, and Eisa's own
+                        # whisper.cpp built from source, the Claude plugins
+                        # (HyperFrames, Caveman, claude-mem, Claude-BugHunter,
+                        # app-store-compliance), Hallmark, Impeccable, and Eisa's own
                         # skills and shims from bundled\) into runtime\ and
                         # data\ — run this once after cloning or pulling on a
                         # new machine
