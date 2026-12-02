@@ -297,7 +297,10 @@ log('5/11 Remotion (npm-installed reference project for HyperFrames\' Remotion b
 log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
-  const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
+  // The environment an Eisa terminal gets (HOME, CLAUDE_CONFIG_DIR, CLAUDE_SEO_*,
+  // DISABLE_AUTOUPDATER all inside this install), so nothing lands in a
+  // parent's or the user's profile.
+  const env = baseEnvironment();
   const PLUGINS = [
     ['heygen-com/hyperframes', 'hyperframes@hyperframes'],
     ['JuliusBrussee/caveman', 'caveman@caveman'],
@@ -322,9 +325,7 @@ log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunte
     const seoRoot = installed.plugins['claude-seo@agricidaniel-claude-seo'][0].installPath;
     const hydraPython = path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
     if (IS_WIN && existsSync(hydraPython)) {
-      run(hydraPython, [path.join(seoRoot, 'scripts', 'runtime.py'), 'setup'], {
-        env: { ...process.env, CLAUDE_SEO_DATA_DIR: path.join(DATA, 'claude-seo') },
-      });
+      run(hydraPython, [path.join(seoRoot, 'scripts', 'runtime.py'), 'setup'], { env });
     } else {
       console.log('  claude-seo: run `/seo setup` once in a Claude terminal (needs Python 3.11-3.14).');
     }
