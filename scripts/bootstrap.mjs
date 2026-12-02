@@ -45,6 +45,16 @@ mkdirSync(TMP, { recursive: true });
 const log = (/** @type {string} */ msg) => console.log(`\n[bootstrap] ${msg}`);
 const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {import('node:child_process').ExecFileSyncOptions} */ opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
 /**
+ * Extracts a .tar.gz/.zip into `dir`. Found by actually running this script:
+ * Windows' bundled tar (bsdtar/libarchive) needs `--force-local` for any
+ * archive path starting with a drive letter (otherwise it reads `C:` as a
+ * `user@host:` remote-shell spec and fails with "Cannot connect to C:"), and
+ * separately, passing a drive-letter path to `-C` breaks in a different way
+ * even with `--force-local` — so the target directory is set via this
+ * process's own `cwd` instead of tar's `-C`.
+ */
+const extractTar = (/** @type {string} */ archive, /** @type {string} */ dir) => run('tar', ['--force-local', '-xf', archive], { cwd: dir });
+/**
  * npm is npm.cmd on Windows — a batch-file shim, not a real executable.
  * Windows' CreateProcess cannot run a .cmd directly at all (confirmed by
  * running this script: bare 'npm' throws ENOENT, 'npm.cmd' throws EINVAL),
@@ -72,7 +82,7 @@ function npmPack(/** @type {string} */ spec) {
   if (!tgz) throw new Error(`npm pack ${spec} produced no tarball`);
   const dir = path.join(TMP, tgz.replace(/\.tgz$/, ''));
   mkdirSync(dir, { recursive: true });
-  run('tar', ['-xzf', path.join(TMP, tgz), '-C', dir]);
+  extractTar(path.join(TMP, tgz), dir);
   return path.join(dir, 'package');
 }
 
@@ -161,7 +171,7 @@ log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
         await download('https://github.com/skeeto/w64devkit/releases/latest/download/w64devkit-x64-2.11.0.7z.exe', path.join(toolchain, 'w64devkit.exe'));
         run(path.join(toolchain, 'w64devkit.exe'), ['-y', `-o${path.join(toolchain, 'w64devkit')}`]);
         await download('https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip', path.join(toolchain, 'cmake.zip'));
-        run('tar', ['-xf', path.join(toolchain, 'cmake.zip'), '-C', toolchain]);
+        extractTar(path.join(toolchain, 'cmake.zip'), toolchain);
       }
       const cmake = path.join(toolchain, 'cmake-4.5.1-windows-x86_64', 'bin', 'cmake.exe');
       const binDir = path.join(toolchain, 'w64devkit', 'w64devkit', 'bin');
