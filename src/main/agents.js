@@ -117,8 +117,9 @@ export function baseEnvironment() {
     TERM_PROGRAM: 'eisa-bots',
     // Hallmark's `sloplint --render` finds puppeteer-core here.
     HALLMARK_PUPPETEER: path.join(RUNTIME_DIR, 'design-tools'),
-    // claude-seo's venv and Chromium live in data/, not the host's LOCALAPPDATA.
-    CLAUDE_SEO_DATA_DIR: path.join(CLAUDE_DIR, 'plugins', 'data', 'claude-seo-agricidaniel-claude-seo'),
+    // claude-seo's venv and Chromium live in data/, not the host's
+    // LOCALAPPDATA; a short folder keeps its packages under Windows' MAX_PATH.
+    CLAUDE_SEO_DATA_DIR: path.join(DATA_DIR, 'claude-seo'),
   });
   // From Git Bash a bare `python` can resolve to any interpreter on PATH
   // (LibreOffice's, on this machine), so give claude-seo the bundled 3.11.

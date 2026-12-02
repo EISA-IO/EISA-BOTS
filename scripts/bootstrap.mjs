@@ -19,6 +19,7 @@ import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rm
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ensureSeoCmdShim } from '../src/main/seo-shim.js';
 
 const LITE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const HYDRA_ROOT = path.resolve(LITE, '..');
@@ -304,7 +305,7 @@ log('6/9 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter
     const hydraPython = path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
     if (IS_WIN && existsSync(hydraPython)) {
       run(hydraPython, [path.join(seoRoot, 'scripts', 'runtime.py'), 'setup'], {
-        env: { ...process.env, CLAUDE_SEO_DATA_DIR: path.join(DATA, '.claude', 'plugins', 'data', 'claude-seo-agricidaniel-claude-seo') },
+        env: { ...process.env, CLAUDE_SEO_DATA_DIR: path.join(DATA, 'claude-seo') },
       });
     } else {
       console.log('  claude-seo: run `/seo setup` once in a Claude terminal (needs Python 3.11-3.14).');
@@ -350,6 +351,7 @@ log('7/9 Eisa Bots\' own skills and command shims');
     cpSync(path.join(bundled, 'bin', entry.name), dest, { recursive: true });
     if (!IS_WIN && entry.isFile()) chmodSync(dest, 0o755);
   }
+  ensureSeoCmdShim(path.join(DATA, '.claude'));
   // The `cbh` shim runs Claude-BugHunter's pure-Python CLI from a copy of the
   // installed plugin's package, so it survives the plugin updating or moving.
   try {

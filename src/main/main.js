@@ -7,7 +7,8 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, se
 import path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { APP_DIR, DATA_DIR } from './paths.js';
+import { APP_DIR, CLAUDE_DIR, DATA_DIR } from './paths.js';
+import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
@@ -270,6 +271,11 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
   void ensureHeadroom();
+  try {
+    ensureSeoCmdShim(CLAUDE_DIR);
+  } catch {
+    // A read-only or locked plugin folder only costs the rtk convenience.
+  }
 });
 
 app.on('before-quit', () => {
