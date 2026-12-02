@@ -182,7 +182,14 @@ log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
       const cmake = path.join(toolchain, 'cmake-4.5.1-windows-x86_64', 'bin', 'cmake.exe');
       const binDir = path.join(toolchain, 'w64devkit', 'w64devkit', 'bin');
       const envPath = `${binDir};${path.join(toolchain, 'cmake-4.5.1-windows-x86_64', 'bin')};${process.env.PATH}`;
-      run(cmake, ['-B', 'build', '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release', '-DWHISPER_SDL2=OFF'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
+      // GGML_OPENMP=OFF: the portable w64devkit toolchain fails to link OpenMP
+      // symbols (undefined reference to GOMP_barrier etc.) in some builds even
+      // though libgomp.a is present — caught by running this on a fresh
+      // toolchain extraction, not reproducible from the dev machine's own
+      // toolchain alone. whisper.cpp's own thread pool (-t flag) works fine
+      // without OpenMP, so disabling it trades a little parallelism for a
+      // build that doesn't depend on fragile link-time OpenMP detection.
+      run(cmake, ['-B', 'build', '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release', '-DWHISPER_SDL2=OFF', '-DGGML_OPENMP=OFF'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
       run(cmake, ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
     } else {
       // macOS ships clang via Xcode Command Line Tools (`xcode-select --install`
@@ -190,7 +197,12 @@ log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
       // to run this branch on, but these are whisper.cpp's own documented
       // Mac build requirements.
       console.log('  Building whisper.cpp with the system toolchain (requires: xcode-select --install, brew install cmake)...');
-      run('cmake', ['-B', 'build', '-DCMAKE_BUILD_TYPE=Release'], { cwd: whisperDir });
+      // GGML_OPENMP=OFF: Apple's own clang (Xcode CLT) has no built-in OpenMP
+      // support at all (no libomp, no -fopenmp) unless the user separately
+      // installs `brew install libomp` and wires it up — same reasoning as
+      // the Windows build above, kept off by default so this doesn't need a
+      // third brew dependency just to get a working whisper-cli.
+      run('cmake', ['-B', 'build', '-DCMAKE_BUILD_TYPE=Release', '-DGGML_OPENMP=OFF'], { cwd: whisperDir });
       run('cmake', ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir });
     }
   }
