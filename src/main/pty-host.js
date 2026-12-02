@@ -52,7 +52,7 @@ export class PtyHost {
    * @returns {number} Session id.
    */
   spawn(spec, cwd, cols, rows) {
-    if (this.#sessions.size >= MAX_TERMINALS) throw new Error(`Hydra Lite runs at most ${MAX_TERMINALS} terminals.`);
+    if (this.#sessions.size >= MAX_TERMINALS) throw new Error(`Eisa Bots runs at most ${MAX_TERMINALS} terminals.`);
     const id = this.#nextId++;
     const proc = pty.spawn(spec.file, spec.args, {
       name: 'xterm-256color',

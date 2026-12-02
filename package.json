@@ -1,8 +1,8 @@
 {
-  "name": "hydra-lite",
-  "version": "0.1.0",
+  "name": "eisa-bots",
+  "version": "0.2.0",
   "private": true,
-  "description": "Ultra-light Hydra: up to 8 agent terminals in one flexible tiled window.",
+  "description": "Eisa Bots: up to 8 Claude Code, Codex and Hermes Agent terminals in one flexible tiled window.",
   "main": "src/main/main.js",
   "type": "module",
   "scripts": {

@@ -8,6 +8,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 
 /** @typedef {import('./bridge.js').AgentInfo} AgentInfo */
+/** @typedef {import('./bridge.js').SpawnRequest} SpawnRequest */
 /** @typedef {'starting' | 'busy' | 'idle' | 'attention' | 'exited'} PaneStatus */
 
 const BUSY_WINDOW_MS = 1200;
@@ -40,6 +41,23 @@ const THEME = {
  * @property {(pane: Pane) => void} changed  Status or title changed.
  */
 
+/**
+ * The agent's logo when it has one, otherwise its glyph letter.
+ * @param {HTMLElement} el
+ * @param {AgentInfo} agent
+ */
+export function setGlyph(el, agent) {
+  el.classList.toggle('has-icon', Boolean(agent.icon));
+  if (!agent.icon) {
+    el.textContent = agent.glyph;
+    return;
+  }
+  const img = document.createElement('img');
+  img.src = agent.icon;
+  img.alt = '';
+  el.replaceChildren(img);
+}
+
 export class Pane {
   /** @type {number | undefined} */
   ptyId;
@@ -69,6 +87,8 @@ export class Pane {
   constructor(id, agent, hooks, webgl) {
     this.id = id;
     this.agent = agent;
+    /** @type {SpawnRequest} What to start (again) in this pane. */
+    this.launch = { agent: agent.id };
     this.hooks = hooks;
     this.el = document.createElement('section');
     this.el.className = 'pane';
@@ -98,7 +118,7 @@ export class Pane {
       </div>`;
     /** @type {HTMLElement} */
     this.body = this.#q('.pane-body');
-    this.#q('.pane-glyph').textContent = agent.glyph;
+    setGlyph(this.#q('.pane-glyph'), agent);
     this.#q('.pane-head').addEventListener('click', (event) => {
       const target = /** @type {HTMLElement} */ (event.target);
       if (target.closest('input')) return; // the rename box keeps focus

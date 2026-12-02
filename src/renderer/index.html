@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Hydra Lite</title>
+  <title>Eisa Bots</title>
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'none'; script-src 'self' 'sha256-wNsVr0EUe3nOzmCa3zcEaQhVbVhr0uf1JJGF1qeI4jI='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'">
   <script type="importmap">{"imports":{"@xterm/xterm":"/node_modules/@xterm/xterm/lib/xterm.mjs","@xterm/addon-fit":"/node_modules/@xterm/addon-fit/lib/addon-fit.mjs","@xterm/addon-webgl":"/node_modules/@xterm/addon-webgl/lib/addon-webgl.mjs"}}</script>
@@ -12,9 +12,9 @@
 </head>
 <body>
   <header class="bar">
-    <div class="brand" title="Hydra Lite">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V9a3 3 0 0 1 6 0v11M13 20V6a3 3 0 0 1 6 0v14M9 13h6"/></svg>
-      <span>hydra<b>lite</b></span>
+    <div class="brand" title="Eisa Bots">
+      <img src="/robot.png" alt="" width="22" height="22">
+      <span>eisa<b>bots</b></span>
     </div>
 
     <button class="folder" id="folder" title="Working folder for new terminals (click to change)">
@@ -35,6 +35,9 @@
 
     <div class="presets" id="presets" role="group" aria-label="Layout presets"></div>
 
+    <button class="icon-btn hermes-btn" id="hermes-btn" title="Hermes: model, OpenRouter key, bots and messaging platforms">
+      <span class="hermes-dot" id="hermes-dot"></span>Hermes <span id="hermes-model-short" class="count"></span>
+    </button>
     <button class="icon-btn skills-btn" id="skills-btn" title="Browse every skill the agents load (Ctrl+Shift+S)">
       Skills <span id="skills-count" class="count"></span>
     </button>
@@ -46,8 +49,8 @@
   <main class="stage" id="stage">
     <div class="drop-hint" id="drop-hint" hidden></div>
     <div class="empty" id="empty">
-      <h1>Eight heads. One window.</h1>
-      <p class="lede">Spawn up to eight agent terminals, tile them however you like, watch them all at once.</p>
+      <h1>Eight bots. One window.</h1>
+      <p class="lede">Mix up to eight Claude, Codex and Hermes terminals, tile them however you like, watch them all at once.</p>
       <div class="empty-agents" id="empty-agents"></div>
       <dl class="keys">
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>T</kbd></dt><dd>new terminal (default agent)</dd></div>
@@ -68,7 +71,7 @@
     <span id="foot-count"></span>
     <span id="foot-broadcast" class="broadcast" hidden>BROADCAST — typing goes to every terminal · Ctrl+Shift+B to stop</span>
     <span class="bar-fill"></span>
-    <span id="foot-mem" title="Working set of every Hydra Lite process (main, renderer, GPU)"></span>
+    <span id="foot-mem" title="Working set of every Eisa Bots process (main, renderer, GPU)"></span>
   </footer>
 
   <aside class="drawer" id="drawer" hidden>
@@ -78,17 +81,66 @@
         <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </header>
-    <p class="drawer-note">Loaded natively by every Claude and Codex terminal. <kbd>↑</kbd><kbd>↓</kbd> pick, <kbd>Enter</kbd> or click types the command into the focused terminal.</p>
+    <p class="drawer-note">Loaded natively by every Claude, Codex and Hermes terminal. <kbd>↑</kbd><kbd>↓</kbd> pick, <kbd>Enter</kbd> or click types the command into the focused terminal.</p>
     <ul id="skill-list"></ul>
   </aside>
 
   <aside class="popover" id="power-panel" hidden aria-label="Token-saving tools">
     <header>
       <strong id="power-summary"></strong>
-      <span class="drawer-note">Status applies to new Claude terminals. Savings are lifetime totals from each tool's own records.</span>
+      <span class="drawer-note">Status applies to new terminals; each line names the agents it covers. Savings are lifetime totals from each tool's own records.</span>
     </header>
     <ul id="power-list"></ul>
   </aside>
+
+  <aside class="popover hermes-panel" id="hermes-panel" hidden aria-label="Hermes">
+    <section>
+      <h2>Model</h2>
+      <div class="hp-row">
+        <code id="hermes-model"></code>
+        <button class="btn" id="hermes-model-btn" title="Pick from every tool-calling OpenRouter model">Change…</button>
+      </div>
+      <p class="drawer-note">Used by every new Hermes terminal. Bots keep the model they were created with.</p>
+    </section>
+    <section>
+      <h2>OpenRouter API key</h2>
+      <form class="hp-row" id="hermes-key-form" autocomplete="off">
+        <input id="hermes-key" type="password" placeholder="sk-or-v1-…" spellcheck="false" aria-label="OpenRouter API key">
+        <button class="btn primary" type="submit">Save</button>
+      </form>
+      <p class="drawer-note"><span id="hermes-key-state"></span> · Get one at <a href="https://openrouter.ai/keys" target="_blank" rel="noreferrer">openrouter.ai/keys</a>.
+        Stored in <code id="hermes-key-file"></code>.</p>
+    </section>
+    <section>
+      <h2>Bots <button class="btn small" id="bots-open-all" title="Open every bot's Bot Chat side by side (fills free slots)">Open all</button></h2>
+      <ul class="bot-list" id="bot-list"></ul>
+      <form class="bot-form" id="bot-form" autocomplete="off">
+        <input id="bot-name" placeholder="name, e.g. researcher" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required spellcheck="false" aria-label="Bot name">
+        <input id="bot-title" placeholder="Friendly name (optional)" aria-label="Friendly name">
+        <input id="bot-description" placeholder="Role, e.g. Reads docs and writes findings" aria-label="Role">
+        <button class="btn" type="submit">New bot</button>
+      </form>
+      <p class="drawer-note">A bot is a Hermes profile with its own memory, skills and model. Bots open side by side message each other with <code>message_agent</code>.</p>
+    </section>
+    <section>
+      <h2>Messaging and tools</h2>
+      <div class="hp-actions" id="hermes-actions">
+        <button class="btn" data-mode="gateway-setup" title="Telegram, Discord, Slack, WhatsApp, Signal and more">Connect platforms</button>
+        <button class="btn" data-mode="gateway" title="One gateway serves every bot on every connected platform; keep this pane open">Run gateway</button>
+        <button class="btn" data-mode="cron">Routines</button>
+        <button class="btn" data-mode="setup">Setup wizard</button>
+        <button class="btn" data-mode="doctor">Doctor</button>
+      </div>
+    </section>
+  </aside>
+
+  <div class="palette-scrim" id="title-dialog" hidden>
+    <form class="palette title-form" id="title-form" autocomplete="off">
+      <label for="title-input" id="title-label">Name this terminal</label>
+      <input id="title-input" maxlength="40" spellcheck="false" placeholder="Short title, e.g. API refactor">
+      <p class="drawer-note"><kbd>Enter</kbd> open · <kbd>Esc</kbd> cancel · empty keeps the automatic name</p>
+    </form>
+  </div>
 
   <div class="palette-scrim" id="palette" hidden>
     <div class="palette" role="dialog" aria-label="Command palette">

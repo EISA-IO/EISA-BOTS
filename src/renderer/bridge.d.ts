@@ -5,6 +5,8 @@ export interface AgentInfo {
   id: string;
   label: string;
   glyph: string;
+  /** The agent's own logo (renderer-relative URL); the glyph is the fallback. */
+  icon?: string;
   available: boolean;
   model?: string;
 }
@@ -16,6 +18,8 @@ export interface ToolStatus {
   /** Switched on and installed, but not up yet (Headroom proxy starting). */
   pending?: boolean;
   version?: string;
+  /** Agent ids whose new terminals get it. */
+  agents: string[];
   detail: string;
 }
 
@@ -31,7 +35,7 @@ export interface ToolSavings {
 export interface Skill {
   name: string;
   description: string;
-  agent: 'claude' | 'codex';
+  agent: 'claude' | 'codex' | 'hermes';
   source: string;
 }
 
@@ -40,11 +44,44 @@ export interface LiteState {
   recent: string[];
   defaultAgent: string;
   renderer: 'lean' | 'gpu';
+  hermesModel: string;
+}
+
+export interface Bot {
+  /** Hermes profile name; "default" is the primary bot (@hermes). */
+  name: string;
+  title: string;
+  description: string;
+}
+
+export interface HermesStatus {
+  /** Whether an OpenRouter key is saved; the key itself never reaches the page. */
+  /** valid: OpenRouter's answer, or null when it could not be asked. */
+  key: { set: boolean; valid: boolean | null; hint: string; file: string };
+  bots: Bot[];
+}
+
+export interface OpenRouterModel {
+  id: string;
+  name: string;
+  context: number;
+  /** USD per million tokens. */
+  prompt: number;
+  completion: number;
+}
+
+export interface SpawnRequest {
+  agent: string;
+  /** Hermes only: chat | bot | gateway | gateway-setup | cron | setup | doctor. */
+  mode?: string;
+  /** Hermes only: the bot (profile) to run as. */
+  profile?: string;
 }
 
 export interface InitPayload {
   agents: AgentInfo[];
   tools: ToolStatus[];
+  hermes: HermesStatus;
   state: LiteState;
   maxTerminals: number;
 }
@@ -65,13 +102,19 @@ export interface HydraBridge {
   setFolder(folder: string): Promise<LiteState>;
   setDefaultAgent(agent: string): Promise<LiteState>;
   memory(): Promise<number>;
+  hermesStatus(): Promise<HermesStatus>;
+  hermesModels(): Promise<OpenRouterModel[]>;
+  setHermesModel(model: string): Promise<{ state: LiteState; agents: AgentInfo[] }>;
+  /** Empty string removes the key. */
+  setOpenRouterKey(key: string): Promise<HermesStatus>;
+  createBot(bot: { name: string; title: string; description: string }): Promise<HermesStatus>;
   /** Saves the choice and relaunches when no terminal is running. */
   setRenderer(renderer: 'lean' | 'gpu'): Promise<LiteState>;
   readClipboard(): Promise<string>;
   writeClipboard(text: string): Promise<void>;
   pathForFile(file: File): string;
 
-  spawn(request: { agent: string; cols: number; rows: number }): Promise<SpawnResult>;
+  spawn(request: SpawnRequest & { cols: number; rows: number }): Promise<SpawnResult>;
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   ack(id: number, bytes: number): void;

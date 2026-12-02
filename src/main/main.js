@@ -1,4 +1,4 @@
-// Hydra Lite — main process.
+// Eisa Bots — main process.
 //
 // One window, one renderer, up to eight pseudo-terminals. The renderer is
 // sandboxed and talks to this process only through the preload bridge.
@@ -8,19 +8,20 @@ import path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { APP_DIR, DATA_DIR } from './paths.js';
-import { launchSpec, listAgents } from './agents.js';
+import { baseEnvironment, launchSpec, listAgents } from './agents.js';
+import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
 import { listSkills } from './skills.js';
 import { ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } from './tools.js';
 
-const ORIGIN = 'app://hydra';
+const ORIGIN = 'app://eisa';
 const BACKGROUND = '#0b0d10';
 
 // Chromium's profile (cache, local storage, crash dumps) stays in the
 // portable folder instead of %APPDATA%, like the rest of Hydra's state.
-app.setPath('userData', path.join(DATA_DIR, 'hydra-lite-profile'));
-app.setPath('crashDumps', path.join(DATA_DIR, 'hydra-lite-profile', 'crashes'));
+app.setPath('userData', path.join(DATA_DIR, 'eisa-bots-profile'));
+app.setPath('crashDumps', path.join(DATA_DIR, 'eisa-bots-profile', 'crashes'));
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -67,7 +68,7 @@ function createWindow() {
     minHeight: 420,
     show: false,
     backgroundColor: BACKGROUND,
-    title: 'Hydra Lite',
+    title: 'Eisa Bots',
     icon: path.join(APP_DIR, 'assets', 'app.ico'),
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: BACKGROUND, symbolColor: '#8b95a3', height: 40 },
@@ -88,28 +89,39 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
+  // Closing always asks first: a stray click must never end agent sessions
+  // or a bot gateway that is serving messaging platforms.
   win.on('close', (event) => {
-    if (quitting || host.count === 0) return;
+    if (quitting) return;
     event.preventDefault();
     void confirmClose();
   });
   win.on('closed', () => { win = undefined; });
   void win.loadURL(`${ORIGIN}/index.html`);
-  if (process.env.HYDRA_LITE_DEVTOOLS === '1') win.webContents.openDevTools({ mode: 'detach' });
+  if (process.env.EISA_BOTS_DEVTOOLS === '1') win.webContents.openDevTools({ mode: 'detach' });
 }
 
+let confirming = false;
+
 async function confirmClose() {
-  if (!win) return;
+  if (!win || confirming) return;
+  confirming = true;
+  const running = host.count;
   const { response } = await dialog.showMessageBox(win, {
-    type: 'warning',
-    buttons: ['Close all', 'Cancel'],
+    type: running ? 'warning' : 'question',
+    buttons: [running ? 'Close all and quit' : 'Quit', 'Cancel'],
     defaultId: 1,
     cancelId: 1,
-    title: 'Hydra Lite',
-    message: `${host.count} terminal${host.count === 1 ? ' is' : 's are'} still running.`,
-    detail: 'Closing Hydra Lite ends every agent session in it.',
-  });
-  if (response === 0) {
+    noLink: true,
+    title: 'Eisa Bots',
+    message: running
+      ? `${running} terminal${running === 1 ? ' is' : 's are'} still running. Quit Eisa Bots?`
+      : 'Quit Eisa Bots?',
+    detail: running
+      ? 'Quitting ends every agent session, bot chat and gateway in this window. Unsaved work in them is lost.'
+      : 'No terminals are running.',
+  }).finally(() => { confirming = false; });
+  if (response === 0 && win) {
     quitting = true;
     win.close();
   }
@@ -145,8 +157,9 @@ function on(channel, listener) {
 
 function registerIpc() {
   handle('app:init', async () => ({
-    agents: listAgents(),
+    agents: listAgents(state.hermesModel),
     tools: await toolStatus(),
+    hermes: await hermesStatus(),
     state,
     maxTerminals: MAX_TERMINALS,
   }));
@@ -179,18 +192,43 @@ function registerIpc() {
     return state;
   });
   handle('agent:default', (/** @type {string} */ agentId) => {
-    if (listAgents().some((a) => a.id === agentId)) {
+    if (listAgents(state.hermesModel).some((a) => a.id === agentId)) {
       state = { ...state, defaultAgent: agentId };
       writeLiteState(state);
     }
     return state;
   });
 
-  handle('pty:spawn', async (/** @type {{ agent: string, cols: number, rows: number }} */ request) => {
+  handle('hermes:status', () => hermesStatus());
+  handle('hermes:models', () => openRouterModels());
+  handle('hermes:setModel', async (/** @type {string} */ model) => {
+    if (typeof model !== 'string' || !/^[\w.:/~@-]{1,160}$/.test(model)) throw new Error('Not a model id.');
+    state = { ...state, hermesModel: model };
+    writeLiteState(state);
+    // New Bots and the primary bot's gateway read the model from Hermes' config.
+    // Two CLI runs take seconds; new chat panes pass --model anyway, so the
+    // picker does not wait for them.
+    void applyHermesModel(model, baseEnvironment()).catch(() => undefined);
+    return { state, agents: listAgents(state.hermesModel) };
+  });
+  handle('hermes:setKey', async (/** @type {string} */ key) => {
+    await setOpenRouterKey(typeof key === 'string' ? key : '');
+    return hermesStatus();
+  });
+  handle('hermes:createBot', async (/** @type {{ name: string, title: string, description: string }} */ bot) => {
+    await createBot(String(bot?.name ?? ''), String(bot?.title ?? ''), String(bot?.description ?? ''), baseEnvironment());
+    return hermesStatus();
+  });
+
+  handle('pty:spawn', async (/** @type {import('./agents.js').SpawnRequest & { cols: number, rows: number }} */ request) => {
     const folder = state.folder;
     if (!existsSync(folder)) throw new Error(`Working folder no longer exists: ${folder}. Pick another one.`);
     const headroomUrl = request.agent === 'claude' ? await ensureHeadroom() : undefined;
-    const spec = launchSpec(request.agent, folder, { headroomUrl });
+    const spec = await launchSpec(
+      { agent: request.agent, mode: request.mode, profile: request.profile },
+      folder,
+      { headroomUrl, hermesModel: state.hermesModel },
+    );
     const id = host.spawn(spec, folder, request.cols | 0, request.rows | 0);
     return { id, folder, headroom: Boolean(headroomUrl) };
   });
@@ -208,6 +246,11 @@ function registerIpc() {
     const kb = app.getAppMetrics().reduce((sum, m) => sum + (m.memory.privateBytes ?? m.memory.workingSetSize), 0);
     return Math.round(kb / 1024);
   });
+}
+
+/** What the Hermes panel shows: the key's presence (never the key) and the bots. */
+async function hermesStatus() {
+  return { key: await openRouterKeyStatus(), bots: listBots() };
 }
 
 app.on('second-instance', () => {

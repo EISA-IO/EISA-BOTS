@@ -1,4 +1,4 @@
-// Hydra Lite — renderer controller.
+// Eisa Bots — renderer controller.
 //
 // Owns the pane set, the layout tree and every piece of chrome around them.
 // Terminal bytes flow main -> Pane.write -> ack; nothing here touches them.
@@ -14,6 +14,9 @@ import { Palette, escapeHtml } from './palette.js';
 /** @typedef {import('./bridge.js').Skill} Skill */
 /** @typedef {import('./bridge.js').ToolSavings} ToolSavings */
 /** @typedef {import('./bridge.js').LiteState} LiteState */
+/** @typedef {import('./bridge.js').HermesStatus} HermesStatus */
+/** @typedef {import('./bridge.js').OpenRouterModel} OpenRouterModel */
+/** @typedef {import('./bridge.js').SpawnRequest} SpawnRequest */
 /** @typedef {import('./layout.js').Node} LayoutNode */
 /** @typedef {import('./layout.js').Gutter} Gutter */
 /** @typedef {import('./layout.js').Preset} Preset */
@@ -53,14 +56,31 @@ const ui = {
   footCount: byId('foot-count'),
   footBroadcast: byId('foot-broadcast'),
   footMem: byId('foot-mem'),
+  hermesBtn: byId('hermes-btn'),
+  hermesDot: byId('hermes-dot'),
+  hermesModelShort: byId('hermes-model-short'),
+  hermesPanel: byId('hermes-panel'),
+  hermesModel: byId('hermes-model'),
+  hermesKey: /** @type {HTMLInputElement} */ (byId('hermes-key')),
+  hermesKeyState: byId('hermes-key-state'),
+  hermesKeyFile: byId('hermes-key-file'),
+  botList: byId('bot-list'),
+  botForm: /** @type {HTMLFormElement} */ (byId('bot-form')),
 };
+
+/** Pane captions for the Hermes modes main/hermes.js knows. */
+const HERMES_MODE_LABELS = /** @type {Record<string, string>} */ ({
+  gateway: 'Gateway · all bots', 'gateway-setup': 'Connect platforms', cron: 'Routines', setup: 'Hermes setup', doctor: 'Hermes doctor',
+});
 
 const app = {
   /** @type {AgentInfo[]} */ agents: [],
   /** @type {ToolStatus[]} */ tools: [],
   /** @type {ToolSavings[]} */ savings: [],
   /** @type {Skill[]} */ skills: [],
-  /** @type {LiteState} */ state: { folder: '', recent: [], defaultAgent: 'claude', renderer: 'lean' },
+  /** @type {LiteState} */ state: { folder: '', recent: [], defaultAgent: 'claude', renderer: 'lean', hermesModel: '' },
+  /** @type {HermesStatus} */ hermes: { key: { set: false, valid: null, hint: '', file: '' }, bots: [] },
+  /** @type {OpenRouterModel[]} */ models: [],
   maxTerminals: 8,
   /** @type {Map<number, Pane>} */ panes: new Map(),
   /** @type {Map<number, Pane>} */ byPty: new Map(),
@@ -88,6 +108,7 @@ async function start() {
   app.agents = payload.agents;
   app.tools = payload.tools;
   app.state = payload.state;
+  app.hermes = payload.hermes;
   app.maxTerminals = payload.maxTerminals;
 
   hydra.onData((id, data) => {
@@ -106,9 +127,11 @@ async function start() {
   renderPresets();
   renderTools();
   renderFolder();
+  renderHermes();
   bindStage();
   bindKeys();
   bindChrome();
+  bindHermes();
   new ResizeObserver(() => layoutNow()).observe(ui.stage);
   layoutNow();
 
@@ -132,14 +155,27 @@ async function start() {
 /**
  * @param {string} agentId
  * @param {{ target?: number, side?: Side }} [where]  Omit to auto-place.
+ * @param {{ mode?: string, profile?: string }} [hermes]  Hermes only: what to run, as which bot.
  */
-async function spawn(agentId, where) {
-  const agent = app.agents.find((a) => a.id === agentId && a.available);
-  if (!agent) return toast(`${agentId} is not available`);
-  if (app.panes.size >= app.maxTerminals) return toast(`Hydra Lite runs at most ${app.maxTerminals} terminals`);
+async function spawn(agentId, where, hermes = {}) {
+  const available = app.agents.find((a) => a.id === agentId && a.available);
+  if (!available) return toast(`${agentId} is not available`);
+  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
+  // A warning, not a block: a bot may run on a provider set up in Hermes' own wizard.
+  if (agentId === 'hermes' && !keyUsable() && (hermes.mode ?? 'chat') === 'chat') {
+    toast(app.hermes.key.set ? 'OpenRouter rejected the saved key: paste a new one in the Hermes panel'
+      : 'No OpenRouter key yet: add it in the Hermes panel');
+  }
+  const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) } : available;
+  const title = await askTitle(agent);
+  if (title === null) return;
+  // The dialog is a pause; another spawn may have filled the last slot meanwhile.
+  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
 
   const id = app.nextPaneId++;
   const pane = new Pane(id, agent, paneHooks, app.state.renderer === 'gpu');
+  pane.launch = { agent: agentId, ...hermes };
+  pane.customTitle = title;
   app.panes.set(id, pane);
   ui.stage.append(pane.el);
 
@@ -162,7 +198,7 @@ async function spawn(agentId, where) {
 /** @param {Pane} pane */
 async function startProcess(pane) {
   try {
-    const result = await hydra.spawn({ agent: pane.agent.id, ...pane.estimateSize() });
+    const result = await hydra.spawn({ ...pane.launch, ...pane.estimateSize() });
     if (!app.panes.has(pane.id)) {
       hydra.kill(result.id); // closed while starting
       return;
@@ -186,7 +222,7 @@ let closeArmed;
  * @param {Pane} pane
  */
 function requestClose(pane) {
-  const running = pane.ptyId !== undefined && (pane.agent.id === 'claude' || pane.agent.id === 'codex');
+  const running = pane.ptyId !== undefined && ['claude', 'codex', 'hermes'].includes(pane.agent.id);
   if (running && !(closeArmed?.id === pane.id && performance.now() - closeArmed.at < 2000)) {
     closeArmed = { id: pane.id, at: performance.now() };
     return toast(`Press again to end this ${pane.agent.label} session`);
@@ -230,8 +266,8 @@ const paneHooks = {
   action: (pane, action) => {
     if (action === 'close') requestClose(pane);
     else if (action === 'zoom') toggleZoom(pane.id);
-    else if (action === 'split-right') void spawn(pane.agent.id, { target: pane.id, side: 'right' });
-    else if (action === 'split-down') void spawn(pane.agent.id, { target: pane.id, side: 'bottom' });
+    else if (action === 'split-right') void spawn(pane.agent.id, { target: pane.id, side: 'right' }, hermesOf(pane));
+    else if (action === 'split-down') void spawn(pane.agent.id, { target: pane.id, side: 'bottom' }, hermesOf(pane));
   },
 };
 
@@ -261,9 +297,209 @@ function toggleZoom(id) {
 
 /** @param {Pane} pane */
 function badgesFor(pane) {
-  if (pane.agent.id !== 'claude') return [];
-  const on = (/** @type {string} */ id) => app.tools.find((t) => t.id === id)?.on;
+  const on = (/** @type {string} */ id) => app.tools.find((t) => t.id === id)?.agents.includes(pane.agent.id);
   return [on('rtk') && 'rtk', on('caveman') && 'cave', pane.headroom && 'hdrm'].filter((b) => typeof b === 'string');
+}
+
+// ---------------------------------------------------------------- title
+
+/**
+ * Asks for a short title before a terminal opens. Resolves to the title
+ * ('' keeps the automatic name) or null when cancelled.
+ * @param {AgentInfo} agent
+ * @returns {Promise<string | null>}
+ */
+function askTitle(agent) {
+  const dialog = byId('title-dialog');
+  const form = /** @type {HTMLFormElement} */ (byId('title-form'));
+  const input = /** @type {HTMLInputElement} */ (byId('title-input'));
+  byId('title-label').textContent = `Name this ${agent.label} terminal`;
+  input.value = '';
+  dialog.hidden = false;
+  input.focus();
+  return new Promise((resolve) => {
+    const done = new AbortController();
+    const finish = (/** @type {string | null} */ value) => {
+      done.abort();
+      dialog.hidden = true;
+      resolve(value);
+    };
+    form.addEventListener('submit', (event) => { event.preventDefault(); finish(input.value.trim()); }, { signal: done.signal });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') { event.preventDefault(); finish(null); }
+    }, { signal: done.signal });
+    dialog.addEventListener('mousedown', (event) => { if (event.target === dialog) finish(null); }, { signal: done.signal });
+  });
+}
+
+// ---------------------------------------------------------------- hermes
+
+/** @param {{ mode?: string, profile?: string }} hermes */
+function hermesLabel({ mode = 'chat', profile }) {
+  const bot = app.hermes.bots.find((b) => b.name === (profile ?? 'default'));
+  const who = bot && bot.name !== 'default' ? bot.title : 'hermes';
+  if (mode === 'bot') return `Bot · ${who}`;
+  if (mode === 'chat') return `Hermes · ${who}`;
+  return `${HERMES_MODE_LABELS[mode] ?? mode}${profile && profile !== 'default' ? ` · ${who}` : ''}`;
+}
+
+/**
+ * What a split from this pane runs: a fresh chat as the same bot. A second
+ * copy of a Bot Chat, gateway or wizard would fight the first one.
+ * @param {Pane} pane
+ */
+function hermesOf(pane) {
+  return pane.launch.profile ? { mode: 'chat', profile: pane.launch.profile } : {};
+}
+
+/**
+ * @param {string} mode
+ * @param {string} [profile]
+ */
+function spawnHermes(mode, profile) {
+  return spawn('hermes', undefined, { mode, profile: profile === 'default' ? undefined : profile });
+}
+
+/** Every bot's Bot Chat, side by side, as far as free slots allow. */
+async function openAllBots() {
+  const open = new Set([...app.panes.values()].filter((p) => p.launch.mode === 'bot').map((p) => p.launch.profile ?? 'default'));
+  const todo = app.hermes.bots.filter((b) => !open.has(b.name));
+  const free = app.maxTerminals - app.panes.size;
+  for (const bot of todo.slice(0, free)) await spawnHermes('bot', bot.name);
+  if (todo.length > free) toast(`${todo.length - free} bot${todo.length - free === 1 ? '' : 's'} did not fit (8 terminals max)`);
+}
+
+/** A saved key OpenRouter has not rejected (unknown counts as usable, e.g. offline). */
+function keyUsable() {
+  return app.hermes.key.set && app.hermes.key.valid !== false;
+}
+
+function renderHermes() {
+  const { key, bots } = app.hermes;
+  const model = app.state.hermesModel;
+  const keyText = !key.set ? 'No key saved: Hermes cannot answer without one'
+    : key.valid === false ? `Saved key (${key.hint}) was rejected by OpenRouter: paste a new one`
+    : `Key saved (${key.hint})${key.valid ? ', accepted by OpenRouter' : ''}`;
+  ui.hermesModel.textContent = model;
+  ui.hermesModelShort.textContent = model.split('/').pop() ?? model;
+  ui.hermesDot.classList.toggle('is-missing', !keyUsable());
+  ui.hermesBtn.title = `Hermes · ${model}\n${keyText}`;
+  ui.hermesKeyState.textContent = keyText;
+  ui.hermesKeyState.classList.toggle('is-missing', !keyUsable());
+  ui.hermesKeyFile.textContent = key.file;
+  ui.botList.innerHTML = bots.map((b) => `
+    <li data-bot="${escapeHtml(b.name)}">
+      <div class="bot-who"><strong>${escapeHtml(b.name === 'default' ? 'hermes' : b.title)}</strong>
+        <code>@${escapeHtml(b.name === 'default' ? 'hermes' : b.name)}</code>
+        <p>${escapeHtml(b.description)}</p></div>
+      <span class="bot-acts">
+        <button class="btn small" data-mode="bot" title="Open this bot's permanent Bot Chat">Chat</button>
+        <button class="btn small" data-mode="cron" title="This bot's scheduled routines">Routines</button>
+      </span>
+    </li>`).join('');
+}
+
+/** @param {boolean} [open] */
+function toggleHermes(open = ui.hermesPanel.hidden === true) {
+  ui.hermesPanel.hidden = !open;
+  ui.hermesBtn.classList.toggle('is-active', open);
+  if (!open) return focusPane(app.focused);
+  const anchor = ui.hermesBtn.getBoundingClientRect();
+  ui.hermesPanel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - ui.hermesPanel.offsetWidth - 8))}px`;
+  void hydra.hermesStatus().then((status) => { app.hermes = status; renderHermes(); });
+}
+
+function bindHermes() {
+  ui.hermesBtn.addEventListener('click', () => toggleHermes());
+  byId('hermes-model-btn').addEventListener('click', () => { toggleHermes(false); void openModelPicker(); });
+  byId('bots-open-all').addEventListener('click', () => { toggleHermes(false); void openAllBots(); });
+  byId('hermes-key-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      app.hermes = await hydra.setOpenRouterKey(ui.hermesKey.value);
+      ui.hermesKey.value = '';
+      renderHermes();
+      toast(app.hermes.key.set ? 'OpenRouter key saved: new Hermes terminals use it' : 'OpenRouter key removed');
+    } catch (error) {
+      toast(errorText(error));
+    }
+  });
+  ui.botForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const field = (/** @type {string} */ id) => /** @type {HTMLInputElement} */ (byId(id));
+    const name = field('bot-name').value.trim();
+    toast(`Creating bot ${name}…`);
+    try {
+      app.hermes = await hydra.createBot({ name, title: field('bot-title').value, description: field('bot-description').value });
+      ui.botForm.reset();
+      renderHermes();
+      toast(`Bot ${name} ready: Chat opens its Bot Chat`);
+    } catch (error) {
+      toast(errorText(error));
+    }
+  });
+  ui.botList.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
+    const row = button?.closest('li[data-bot]');
+    if (!(button instanceof HTMLElement) || !(row instanceof HTMLElement)) return;
+    toggleHermes(false);
+    void spawnHermes(button.dataset.mode ?? 'bot', row.dataset.bot);
+  });
+  byId('hermes-actions').addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
+    if (!(button instanceof HTMLElement) || !button.dataset.mode) return;
+    toggleHermes(false);
+    void spawnHermes(button.dataset.mode);
+  });
+  document.addEventListener('mousedown', (event) => {
+    const target = /** @type {HTMLElement} */ (event.target);
+    if (!ui.hermesPanel.hidden && !target.closest('#hermes-panel, #hermes-btn')) toggleHermes(false);
+  });
+}
+
+/** Price per million tokens, the way OpenRouter lists it. */
+const price = (/** @type {number} */ usd) => (usd === 0 ? 'free' : `$${usd < 0.1 ? usd.toFixed(3) : usd.toFixed(2)}`);
+
+async function openModelPicker() {
+  if (app.models.length === 0) {
+    toast('Loading OpenRouter models…');
+    app.models = await hydra.hermesModels();
+    if (app.models.length === 0) toast('Could not load the model list; type a model id instead');
+  }
+  const current = app.state.hermesModel;
+  palette.open('', {
+    placeholder: `Hermes model (now ${current}): search OpenRouter or type any model id…`,
+    source: () => [...app.models]
+      .sort((a, b) => Number(b.id === current) - Number(a.id === current))
+      .map((m) => ({
+        group: m.id === current ? 'Current' : 'OpenRouter',
+        label: m.id,
+        hint: `${compact(m.context)} ctx · ${price(m.prompt)} in / ${price(m.completion)} out`,
+        run: () => void setHermesModel(m.id),
+      })),
+    custom: (query) => (/^[\w.:/~@-]+\/[\w.:/~@-]+$/.test(query) && !app.models.some((m) => m.id === query)
+      ? { group: 'Custom', label: query, hint: 'use this model id', run: () => void setHermesModel(query) }
+      : undefined),
+  });
+}
+
+/** @param {string} model */
+async function setHermesModel(model) {
+  try {
+    const result = await hydra.setHermesModel(model);
+    app.state = result.state;
+    app.agents = result.agents;
+    renderSpawners();
+    renderHermes();
+    toast(`New Hermes terminals use ${model}`);
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+/** @param {unknown} error */
+function errorText(error) {
+  return String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': (Error: )?/, '');
 }
 
 // ---------------------------------------------------------------- layout
@@ -444,7 +680,7 @@ const ARROWS = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'top', ArrowDo
 
 function bindKeys() {
   window.addEventListener('keydown', (event) => {
-    if (palette.isOpen) return;
+    if (palette.isOpen || !byId('title-dialog').hidden) return;
     const { ctrlKey: ctrl, shiftKey: shift, altKey: alt, code, key } = event;
     /** @type {(() => void) | undefined} */
     let run;
@@ -470,6 +706,8 @@ function bindKeys() {
       run = shift
         ? () => { nudge(app.root, focused, side, 0.04); app.custom = true; layoutNow(); }
         : () => focusPane(neighbour(app.rects, focused, side));
+    } else if (key === 'Escape' && !ui.hermesPanel.hidden) {
+      run = () => toggleHermes(false);
     } else if (key === 'Escape' && !ui.powerPanel.hidden) {
       run = () => togglePower(false);
     } else if (key === 'Escape' && !ui.drawer.hidden) {
@@ -539,31 +777,39 @@ async function toggleHeadroom() {
     : 'Headroom off');
 }
 
+/** The agent's logo when it has one, otherwise its glyph letter. @param {AgentInfo} a */
+function glyphHtml(a) {
+  return a.icon
+    ? `<span class="chip-glyph has-icon"><img src="${escapeHtml(a.icon)}" alt=""></span>`
+    : `<span class="chip-glyph">${escapeHtml(a.glyph)}</span>`;
+}
+
 function renderSpawners() {
   const available = app.agents.filter((a) => a.available);
   ui.spawners.innerHTML = available.map((a) => `
     <button class="chip" draggable="true" data-agent="${a.id}"
       title="New ${escapeHtml(a.label)}${a.model ? ` · ${escapeHtml(a.model)}` : ''} — click to add, or drag onto a pane edge to place it">
-      <span class="chip-glyph">${escapeHtml(a.glyph)}</span>${escapeHtml(a.label.split(' ')[0])}
+      ${glyphHtml(a)}${escapeHtml(a.label.split(' ')[0])}
     </button>`).join('');
   ui.emptyAgents.innerHTML = available.map((a) => `
     <button class="agent-card" data-agent="${a.id}" draggable="true">
-      <span class="chip-glyph">${escapeHtml(a.glyph)}</span>
+      ${glyphHtml(a)}
       <strong>${escapeHtml(a.label)}</strong>
-      <small>${escapeHtml(a.model ?? (a.id === 'pwsh' || a.id === 'bash' ? 'shell' : ''))}</small>
+      <small>${escapeHtml(a.model ?? (a.id === 'pwsh' ? 'shell' : ''))}</small>
     </button>`).join('');
+  // Assigned, not added: this runs again whenever the agent list changes.
   for (const root of [ui.spawners, ui.emptyAgents]) {
-    root.addEventListener('click', (event) => {
+    root.onclick = (event) => {
       const button = /** @type {HTMLElement} */ (event.target).closest('[data-agent]');
       if (button instanceof HTMLElement && button.dataset.agent) void spawn(button.dataset.agent);
-    });
-    root.addEventListener('dragstart', (event) => {
+    };
+    root.ondragstart = (event) => {
       const button = /** @type {HTMLElement} */ (event.target).closest?.('[data-agent]');
       if (button instanceof HTMLElement && button.dataset.agent && event.dataTransfer) {
         event.dataTransfer.setData(AGENT_MIME, button.dataset.agent);
         event.dataTransfer.effectAllowed = 'copy';
       }
-    });
+    };
   }
 }
 
@@ -687,9 +933,9 @@ function toggleDrawer(open = ui.drawer.hidden === true) {
 }
 
 /** Section order in the skills drawer; anything else follows alphabetically. */
-const SKILL_GROUPS = ['bundled', 'caveman', 'claude-mem', 'codex'];
+const SKILL_GROUPS = ['bundled', 'caveman', 'claude-mem', 'codex', 'hermes'];
 const SKILL_GROUP_LABELS = /** @type {Record<string, string>} */ ({
-  bundled: 'Built-in (Hydra)', caveman: 'Caveman plugin', 'claude-mem': 'claude-mem plugin', codex: 'Codex',
+  bundled: 'Built-in (Claude)', caveman: 'Caveman plugin', 'claude-mem': 'claude-mem plugin', codex: 'Codex', hermes: 'Hermes',
 });
 let skillCursor = 0;
 
@@ -699,7 +945,7 @@ function renderSkills() {
   /** @type {Map<string, Skill[]>} */
   const groups = new Map();
   for (const skill of shown) {
-    const key = skill.agent === 'codex' ? 'codex' : skill.source;
+    const key = skill.agent === 'claude' ? skill.source : skill.agent;
     groups.set(key, [...(groups.get(key) ?? []), skill]);
   }
   const rank = (/** @type {string} */ key) => (SKILL_GROUPS.includes(key) ? SKILL_GROUPS.indexOf(key) : SKILL_GROUPS.length);
@@ -770,6 +1016,8 @@ function insertSkill(name, skillAgent) {
   if (!pane || pane.ptyId === undefined) return toast('Focus a running terminal first');
   const prefix = pane.agent.id === 'codex' ? '$' : '/';
   if (skillAgent === 'codex' && pane.agent.id !== 'codex') return toast('That skill is installed for Codex; focus a Codex terminal');
+  if (skillAgent === 'hermes' && pane.agent.id !== 'hermes') return toast('That skill is installed for Hermes; focus a Hermes terminal');
+  if (skillAgent !== 'hermes' && pane.agent.id === 'hermes') return toast('That skill is for Claude/Codex; Hermes skills are in the Hermes group');
   hydra.write(pane.ptyId, `${prefix}${name} `);
   toggleDrawer(false);
 }
@@ -822,6 +1070,15 @@ function paletteCommands() {
     { group: 'Tools', label: 'Toggle Headroom proxy', hint: app.tools.find((t) => t.id === 'headroom')?.on ? 'on' : 'off',
       run: () => void toggleHeadroom() },
     { group: 'Skills', label: 'Browse skills', hint: 'Ctrl+Shift+S', run: () => toggleDrawer(true) },
+    { group: 'Hermes', label: 'Change Hermes model…', hint: app.state.hermesModel, run: () => void openModelPicker() },
+    { group: 'Hermes', label: 'OpenRouter API key…', hint: !app.hermes.key.set ? 'not set' : keyUsable() ? 'saved' : 'rejected',
+      run: () => { toggleHermes(true); ui.hermesKey.focus(); } },
+    { group: 'Hermes', label: 'Bots, key and platforms', run: () => toggleHermes(true) },
+    { group: 'Hermes', label: 'Open every bot side by side', run: () => void openAllBots() },
+    { group: 'Hermes', label: 'Connect messaging platforms (Telegram, Discord, Slack…)', run: () => void spawnHermes('gateway-setup') },
+    { group: 'Hermes', label: 'Run messaging gateway (serves every bot)', run: () => void spawnHermes('gateway') },
+    { group: 'Hermes', label: 'Hermes setup wizard', run: () => void spawnHermes('setup') },
+    { group: 'Hermes', label: 'Hermes doctor', run: () => void spawnHermes('doctor') },
     { group: 'Tools', label: 'Token savers: status and savings', run: () => togglePower(true) },
     { group: 'Folder', label: 'Choose working folder…', run: () => ui.folder.click() },
     app.state.renderer === 'gpu'
@@ -834,6 +1091,13 @@ function paletteCommands() {
   for (const agent of app.agents.filter((a) => a.available && a.id !== app.state.defaultAgent)) {
     commands.push({ group: 'Default', label: `Make ${agent.label} the Ctrl+Shift+T agent`,
       run: async () => { app.state = await hydra.setDefaultAgent(agent.id); toast(`Ctrl+Shift+T now opens ${agent.label}`); } });
+  }
+  for (const bot of app.hermes.bots) {
+    const who = bot.name === 'default' ? 'hermes' : bot.title;
+    commands.push(
+      { group: 'Bot', label: `Chat with ${who}`, hint: bot.description, run: () => void spawnHermes('bot', bot.name) },
+      { group: 'Bot', label: `${who}'s routines`, run: () => void spawnHermes('cron', bot.name) },
+    );
   }
   for (const skill of app.skills) {
     commands.push({ group: 'Skill', label: skill.name, hint: skill.source, run: () => insertSkill(skill.name, skill.agent) });

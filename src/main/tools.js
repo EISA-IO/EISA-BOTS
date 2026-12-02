@@ -1,15 +1,17 @@
 // RTK, Caveman and Headroom: whether each is really live, and the Headroom
 // proxy lifecycle.
 //
-// RTK and Caveman cost nothing at run time — RTK is a PreToolUse hook and
-// Caveman a Claude plugin, both configured in data/.claude/settings.json.
+// RTK and Caveman cost nothing at run time. Each agent wires them its own way:
+//   Claude  RTK PreToolUse hook + Caveman plugin (data/.claude/settings.json)
+//   Codex   RTK hook in data/.codex/hooks.json + Caveman block in AGENTS.md
+//   Hermes  RTK rewrite plugin in its config.yaml + Caveman block in SOUL.md
 // Headroom is a Python proxy (~150+ MB), so it only runs when switched on.
 
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { CLAUDE_DIR, HEADROOM_VENV, RTK_EXE, UV_DIR } from './paths.js';
+import { CLAUDE_DIR, CODEX_DIR, HEADROOM_VENV, HERMES_HOME, RTK_EXE, UV_DIR } from './paths.js';
 import { baseEnvironment } from './agents.js';
 import { readHydraSettings, writeHydraSetting } from './settings.js';
 
@@ -23,6 +25,7 @@ export const HEADROOM_URL = `http://127.0.0.1:${HEADROOM_PORT}`;
  * @property {'rtk' | 'caveman' | 'headroom'} id
  * @property {string} name
  * @property {boolean} on        Applied to new Claude terminals right now.
+ * @property {string[]} agents   Agent ids whose new terminals get it.
  * @property {boolean} [pending] Switched on and installed, but not up yet.
  * @property {string} [version]
  * @property {string} detail     One line for the tooltip.
@@ -42,9 +45,14 @@ async function rtkStatus(claudeSettings) {
   const hooked = JSON.stringify(claudeSettings?.hooks?.PreToolUse ?? []).includes('rtk hook');
   const version = await commandVersion(RTK_EXE, /rtk\s+(\S+)/);
   const on = hooked && version !== undefined;
+  const agents = version === undefined ? [] : [
+    hooked && 'claude',
+    readText(path.join(CODEX_DIR, 'hooks.json')).includes('rtk hook codex') && 'codex',
+    /^\s+-\s+rtk-rewrite\s*$/m.test(readText(path.join(HERMES_HOME, 'config.yaml'))) && 'hermes',
+  ].filter((id) => typeof id === 'string');
   return {
-    id: 'rtk', name: 'RTK', on, version,
-    detail: on ? 'Shell output compression via the PreToolUse hook'
+    id: 'rtk', name: 'RTK', on, version, agents,
+    detail: on ? `Shell output compression (${agentNames(agents)})`
       : version ? 'Installed, but the Claude PreToolUse hook is missing' : 'rtk.exe not found in data/bin',
   };
 }
@@ -55,9 +63,14 @@ function cavemanStatus(claudeSettings) {
   const installed = readJson(path.join(CLAUDE_DIR, 'plugins', 'installed_plugins.json'));
   const version = installed?.plugins?.['caveman@caveman']?.[0]?.version;
   const on = enabled && typeof version === 'string';
+  const agents = [
+    on && 'claude',
+    readText(path.join(CODEX_DIR, 'AGENTS.md')).includes('# Caveman Mode') && 'codex',
+    readText(path.join(HERMES_HOME, 'SOUL.md')).includes('eisa-bots-caveman') && 'hermes',
+  ].filter((id) => typeof id === 'string');
   return {
-    id: 'caveman', name: 'Caveman', on, version,
-    detail: on ? 'Reply compression plugin, active at session start'
+    id: 'caveman', name: 'Caveman', on, version, agents,
+    detail: on ? `Terse replies, always on (${agentNames(agents)})`
       : version ? 'Installed, but disabled in Claude settings' : 'Plugin not installed',
   };
 }
@@ -70,9 +83,12 @@ async function headroomStatus() {
   const listening = (await headroomLifetime()) !== undefined;
   return {
     id: 'headroom', name: 'Headroom', on: wanted && listening, pending: wanted && Boolean(binary) && !listening, version,
+    // Claude only: Headroom's OpenAI-side proxy has one upstream for every
+    // client, so it cannot carry Codex (ChatGPT) and Hermes (OpenRouter) at once.
+    agents: wanted && listening ? ['claude'] : [],
     detail: !binary ? 'Not installed'
       : !wanted ? 'Off — click to start the context-compression proxy (~150 MB RAM)'
-        : listening ? `Proxy live on ${HEADROOM_URL}; new Claude terminals route through it`
+        : listening ? `Proxy live on ${HEADROOM_URL}; new Claude terminals route through it (Claude only)`
           : 'Starting proxy…',
   };
 }
@@ -267,4 +283,19 @@ function readJson(file) {
   } catch {
     return undefined;
   }
+}
+
+/** @param {string} file */
+function readText(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** @param {string[]} agents */
+function agentNames(agents) {
+  const names = /** @type {Record<string, string>} */ ({ claude: 'Claude', codex: 'Codex', hermes: 'Hermes' });
+  return agents.map((id) => names[id] ?? id).join(', ') || 'no agent';
 }

@@ -1,4 +1,4 @@
-/* Hydra Lite — one dark theme, tuned for staring at eight terminals. */
+/* Eisa Bots — one dark theme, tuned for staring at eight terminals. */
 
 :root {
   color-scheme: dark;
@@ -99,7 +99,7 @@ kbd {
   letter-spacing: 0.02em;
   color: var(--text);
 }
-.brand svg { width: 18px; height: 18px; color: var(--accent); stroke-width: 1.8; }
+.brand img { width: 22px; height: 22px; display: block; }
 .brand b { font-weight: 400; color: var(--accent); margin-left: 1px; }
 
 .folder {
@@ -148,8 +148,8 @@ kbd {
 }
 [data-agent="claude"] { --glyph: oklch(0.78 0.12 50); }
 [data-agent="codex"] { --glyph: oklch(0.82 0.1 200); }
+[data-agent="hermes"] { --glyph: oklch(0.85 0.12 95); }
 [data-agent="pwsh"] { --glyph: oklch(0.75 0.1 255); }
-[data-agent="bash"] { --glyph: oklch(0.8 0.12 140); }
 
 .minimap {
   position: relative;
@@ -658,3 +658,104 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ------------------------------------------------------------ hermes */
+
+.hermes-btn { font: 500 12px var(--ui); padding: 0 8px; gap: 6px; }
+.hermes-btn .count { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Buttons never squeeze into each other; the model name gives way first. */
+.bar > :not(.bar-fill, .folder) { flex-shrink: 0; }
+.folder { min-width: 0; }
+@media (max-width: 2100px) { .hermes-btn .count { display: none; } }
+.hermes-btn.is-active .count { background: var(--accent); }
+.hermes-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
+.hermes-dot.is-missing { background: var(--attention); animation: pulse 1.4s infinite; }
+
+.hermes-panel {
+  width: min(460px, calc(100vw - 16px));
+  max-height: calc(100vh - var(--bar-h) - 40px);
+  overflow-y: auto;
+  display: grid;
+  gap: 14px;
+}
+.hermes-panel h2 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 6px;
+  font: 600 11px var(--ui);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hermes-panel .drawer-note { margin: 6px 0 0; }
+.hermes-panel .drawer-note code, .hermes-panel .drawer-note a { color: var(--muted); word-break: break-all; }
+.hermes-panel .drawer-note a { color: var(--accent); }
+.hermes-panel input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+  color: var(--text);
+  background: var(--bg);
+  font: 12.5px var(--ui);
+}
+.hermes-panel input:focus { border-color: var(--accent); }
+.hp-row { display: flex; align-items: center; gap: 8px; }
+.hp-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 12.5px var(--mono); color: var(--text); }
+.hp-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#hermes-key-state.is-missing { color: var(--attention); }
+
+.btn {
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  font: 500 12px var(--ui);
+  white-space: nowrap;
+}
+.btn:hover { border-color: var(--accent); color: var(--accent); }
+.btn.primary { border-color: transparent; color: var(--bg); background: var(--accent); }
+.btn.primary:hover { color: var(--bg); filter: brightness(1.08); }
+.btn.small { height: 24px; padding: 0 8px; font-size: 11.5px; }
+
+.bot-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.bot-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+}
+.bot-who { flex: 1; min-width: 0; }
+.bot-who code { margin-left: 4px; font: 11px var(--mono); color: var(--faint); }
+.bot-who p { margin: 1px 0 0; color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bot-acts { display: flex; gap: 4px; }
+.bot-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 8px; }
+.bot-form #bot-description { grid-column: 1 / -1; }
+.bot-form .btn { grid-column: 1 / -1; }
+
+/* Agents with their own logo show it instead of a coloured letter tile. */
+.chip-glyph.has-icon, .pane-glyph.has-icon { background: none; padding: 0; overflow: hidden; }
+.chip-glyph.has-icon img, .pane-glyph.has-icon img { width: 100%; height: 100%; display: block; border-radius: 4px; }
+
+/* Title asked before every new terminal. */
+.title-form { gap: 8px; width: min(440px, calc(100vw - 32px)); padding: 14px; }
+.title-form label { font: 600 12px var(--ui); color: var(--muted); }
+.title-form input {
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+  color: var(--text);
+  background: var(--bg);
+  font: 14px var(--ui);
+}
+.title-form input:focus { border-color: var(--accent); }
+.title-form .drawer-note { margin: 0; }

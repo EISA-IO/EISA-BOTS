@@ -2,10 +2,14 @@
 //  - data/settings.txt is Hydra's own key=value file. Lite reads the agent
 //    model, effort and permission mode from it and writes back only the
 //    `headroom` key, so both apps always agree on whether the proxy is wanted.
-//  - data/hydra-lite.json holds what only Lite cares about (folders, layout).
+//  - data/eisa-bots.json holds what only Eisa Bots cares about (folders,
+//    layout, the Hermes model).
 
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { SETTINGS_FILE, LITE_STATE_FILE, HYDRA_ROOT } from './paths.js';
+import { SETTINGS_FILE, LITE_STATE_FILE, LEGACY_STATE_FILE, HYDRA_ROOT } from './paths.js';
+
+/** OpenRouter model every new Hermes terminal starts on until the user picks another. */
+export const DEFAULT_HERMES_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
 
 /** @returns {Map<string, string>} */
 export function readHydraSettings() {
@@ -49,18 +53,21 @@ export function writeHydraSetting(key, value) {
  * @property {string[]} recent      Most recent folders first.
  * @property {string} defaultAgent  Agent id used by the quick-spawn shortcut.
  * @property {'lean' | 'gpu'} renderer  lean: no GPU process, DOM terminal renderer.
+ * @property {string} hermesModel   OpenRouter model id for new Hermes terminals.
  */
 
 /** @returns {LiteState} */
 export function readLiteState() {
   /** @type {LiteState} */
-  const fallback = { folder: HYDRA_ROOT, recent: [], defaultAgent: 'claude', renderer: 'lean' };
-  try {
-    const parsed = JSON.parse(readFileSync(LITE_STATE_FILE, 'utf8'));
-    return { ...fallback, ...parsed };
-  } catch {
-    return fallback;
+  const fallback = { folder: HYDRA_ROOT, recent: [], defaultAgent: 'claude', renderer: 'lean', hermesModel: DEFAULT_HERMES_MODEL };
+  for (const file of [LITE_STATE_FILE, LEGACY_STATE_FILE]) {
+    try {
+      return { ...fallback, ...JSON.parse(readFileSync(file, 'utf8')) };
+    } catch {
+      // Missing or unreadable: try the pre-rebrand file, then the defaults.
+    }
   }
+  return fallback;
 }
 
 /** @param {LiteState} state */
@@ -72,7 +79,7 @@ export function writeLiteState(state) {
  * @param {string} file
  * @param {string} text
  */
-function atomicWrite(file, text) {
+export function atomicWrite(file, text) {
   const temp = `${file}.tmp`;
   writeFileSync(temp, text, 'utf8');
   renameSync(temp, file);

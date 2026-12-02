@@ -1,4 +1,4 @@
-// Builds the standalone app: <Hydra root>/Hydra-Lite/Hydra-Lite.exe.
+// Builds the standalone app: <Hydra root>/Eisa-Bots/Eisa-Bots.exe.
 //
 // Electron's documented manual packaging: copy the prebuilt Electron runtime,
 // rename the executable, put the app in resources/app. Only runtime files go
@@ -6,19 +6,24 @@
 //
 //   npm run package
 
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const lite = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-// Optional argument: another output folder, e.g. while Hydra-Lite is running.
-const out = path.resolve(lite, '..', process.argv[2] ?? 'Hydra-Lite');
+// Optional argument: another output folder, e.g. while Eisa Bots is running.
+const out = path.resolve(lite, '..', process.argv[2] ?? 'Eisa-Bots');
+const exe = path.join(out, 'Eisa-Bots.exe');
 const app = path.join(out, 'resources', 'app');
 const modules = path.join(lite, 'node_modules');
 
 rmSync(out, { recursive: true, force: true });
 cpSync(path.join(modules, 'electron', 'dist'), out, { recursive: true });
-renameSync(path.join(out, 'electron.exe'), path.join(out, 'Hydra-Lite.exe'));
+renameSync(path.join(out, 'electron.exe'), exe);
+// The robot icon in Explorer, the taskbar and Alt+Tab, not Electron's atom.
+execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+  path.join(lite, 'scripts', 'set-exe-icon.ps1'), exe, path.join(lite, 'assets', 'app.ico')], { stdio: 'inherit' });
 rmSync(path.join(out, 'resources', 'default_app.asar'), { force: true });
 
 // The UI is English only; the other 50-odd Chromium locales are dead weight.
@@ -30,7 +35,7 @@ for (const file of readdirSync(locales)) {
 mkdirSync(app, { recursive: true });
 for (const item of ['src', 'assets']) cpSync(path.join(lite, item), path.join(app, item), { recursive: true });
 writeFileSync(path.join(app, 'package.json'), JSON.stringify({
-  name: 'hydra-lite', productName: 'Hydra Lite', version: '0.1.0', main: 'src/main/main.js', type: 'module',
+  name: 'eisa-bots', productName: 'Eisa Bots', version: '0.2.0', main: 'src/main/main.js', type: 'module',
 }, null, 2));
 
 /** Copies selected entries of a package; missing optional entries are skipped. */
@@ -51,4 +56,4 @@ for (const file of readdirSync(prebuilds, { recursive: true, encoding: 'utf8' })
   if (file.endsWith('.pdb')) rmSync(path.join(prebuilds, file));
 }
 
-console.log(`Packaged ${path.join(out, 'Hydra-Lite.exe')}`);
+console.log(`Packaged ${exe}`);

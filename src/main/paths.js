@@ -1,6 +1,6 @@
-// Every location Hydra Lite touches, derived once from where the app lives.
+// Every location Eisa Bots touches, derived once from where the app lives.
 //
-// Lite shares Hydra's portable state folder on purpose: the Claude login,
+// Eisa Bots shares Hydra's portable state folder on purpose: the Claude login,
 // the bundled skills, the plugins (caveman, claude-mem), the RTK hook and the
 // model settings are all already there, so nothing is copied or re-installed.
 
@@ -34,13 +34,27 @@ export const DATA_DIR = path.join(HYDRA_ROOT, 'data');
 export const RUNTIME_DIR = path.join(HYDRA_ROOT, 'runtime');
 export const CLAUDE_DIR = path.join(DATA_DIR, '.claude');
 export const CODEX_DIR = path.join(DATA_DIR, '.codex');
+/** Shared Agent Skills location several installers (not just Claude/Codex) write to. */
+export const AGENTS_DIR = path.join(DATA_DIR, '.agents');
 export const SETTINGS_FILE = path.join(DATA_DIR, 'settings.txt');
-export const LITE_STATE_FILE = path.join(DATA_DIR, 'hydra-lite.json');
+export const LITE_STATE_FILE = path.join(DATA_DIR, 'eisa-bots.json');
+/** Where the app kept its state before the Eisa Bots rebrand; read once to carry folders over. */
+export const LEGACY_STATE_FILE = path.join(DATA_DIR, 'hydra-lite.json');
+/** Portable secrets shared with full Hydra (OPENROUTER_API_KEY and friends). */
+export const SECRETS_FILE = path.join(HYDRA_ROOT, 'secrets.json');
 
 export const CLAUDE_EXE = path.join(RUNTIME_DIR, 'agents', 'claude', 'claude.exe');
 export const CODEX_EXE = path.join(
   RUNTIME_DIR, 'agents', 'codex', 'vendor', 'x86_64-pc-windows-msvc', 'bin', 'codex.exe',
 );
+// Full Hermes Agent (NousResearch/hermes-agent): the official source checkout
+// with its pm-managed venv, installed by setup-hermes.ps1. It keeps its own
+// HERMES_HOME so it never shares a state database with the older Hermes that
+// full Hydra bundles under runtime/hermes.
+export const HERMES_DIR = path.join(RUNTIME_DIR, 'hermes-agent');
+export const HERMES_TOOLS_DIR = path.join(RUNTIME_DIR, 'hermes-agent-tools');
+export const HERMES_HOME = path.join(DATA_DIR, 'eisa-hermes');
+
 export const RTK_EXE = path.join(DATA_DIR, 'bin', 'rtk.exe');
 
 /** uv keeps its tools, managed Pythons and cache here, never in the user profile. */
@@ -52,6 +66,12 @@ export const PATH_PREPEND = [
   path.join(DATA_DIR, 'bin'),
   path.join(RUNTIME_DIR, 'bin'),
   path.join(RUNTIME_DIR, 'hermes', 'git', 'cmd'),
+  // `cmd\` only has git.exe and friends; `bin\` is the actual MSYS layer
+  // (bash.exe, sh.exe, coreutils). Without it on PATH, `bash` falls through to
+  // whatever Windows itself provides (System32\bash.exe, a WSL launcher that
+  // rejects Windows-style paths), which breaks any plugin or hook that shells
+  // out to bash on a machine with WSL installed.
+  path.join(RUNTIME_DIR, 'hermes', 'git', 'bin'),
   path.join(UV_DIR, 'bin'),
   path.join(DATA_DIR, '.local', 'bin'),
 ].filter((dir) => existsSync(dir));

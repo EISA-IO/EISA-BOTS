@@ -18,6 +18,9 @@ export class Palette {
   #source;
   /** @type {() => void} */
   #onClose;
+  /** @type {((query: string) => Command | undefined) | undefined} */
+  #custom;
+  #placeholder = '';
 
   /**
    * @param {() => Command[]} source  Called each time the palette opens.
@@ -29,6 +32,7 @@ export class Palette {
     this.scrim = /** @type {HTMLElement} */ (document.getElementById('palette'));
     this.input = /** @type {HTMLInputElement} */ (document.getElementById('palette-input'));
     this.list = /** @type {HTMLElement} */ (document.getElementById('palette-list'));
+    this.#placeholder = this.input.placeholder;
 
     this.input.addEventListener('input', () => this.#filter());
     this.input.addEventListener('keydown', (event) => this.#key(event));
@@ -45,9 +49,15 @@ export class Palette {
     return !this.scrim.hidden;
   }
 
-  /** @param {string} [query] */
-  open(query = '') {
-    this.#all = this.#source();
+  /**
+   * @param {string} [query]
+   * @param {{ source?: () => Command[], placeholder?: string, custom?: (query: string) => Command | undefined }} [mode]
+   *   A picker instead of the commands: its own list, prompt, and an entry for typed text.
+   */
+  open(query = '', mode = {}) {
+    this.#all = (mode.source ?? this.#source)();
+    this.#custom = mode.custom;
+    this.input.placeholder = mode.placeholder ?? this.#placeholder;
     this.scrim.hidden = false;
     this.input.value = query;
     this.#filter();
@@ -69,6 +79,8 @@ export class Palette {
         .sort((a, b) => b.score - a.score)
         .map((entry) => entry.command)
       : this.#all.filter((command) => command.group !== 'Skill');
+    const typed = query && this.#custom?.(this.input.value.trim());
+    if (typed) this.#shown.push(typed);
     this.#active = 0;
     this.#render();
   }

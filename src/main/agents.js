@@ -7,17 +7,26 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, PATH_PREPEND, UV_DIR,
 } from './paths.js';
 import { readHydraSettings } from './settings.js';
+import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
 
 /**
  * @typedef {object} AgentInfo
  * @property {string} id
  * @property {string} label
  * @property {string} glyph      One or two characters shown on the pane badge.
+ * @property {string} [icon]     The agent's own logo, served from the renderer folder.
  * @property {boolean} available
  * @property {string} [model]    Model the next spawn will use, for display.
+ */
+
+/**
+ * @typedef {object} SpawnRequest
+ * @property {string} agent
+ * @property {string} [mode]     Hermes only: key of HERMES_MODES (default "chat").
+ * @property {string} [profile]  Hermes only: the bot (profile) to run as.
  */
 
 /**
@@ -27,7 +36,6 @@ import { readHydraSettings } from './settings.js';
  * @property {Record<string, string>} env
  */
 
-const GIT_BASH = path.join(RUNTIME_DIR, 'hermes', 'git', 'bin', 'bash.exe');
 const SYSTEM_ROOT = process.env.SystemRoot ?? 'C:\\Windows';
 const PWSH = findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
@@ -76,29 +84,33 @@ export function baseEnvironment() {
     UV_PYTHON_PREFERENCE: 'only-managed',
     UV_NO_MODIFY_PATH: '1',
     COLORTERM: 'truecolor',
-    TERM_PROGRAM: 'hydra-lite',
+    TERM_PROGRAM: 'eisa-bots',
   });
   return env;
 }
 
-/** @returns {AgentInfo[]} */
-export function listAgents() {
+/**
+ * @param {string} hermesModel
+ * @returns {AgentInfo[]}
+ */
+export function listAgents(hermesModel) {
   const settings = readHydraSettings();
   return [
-    { id: 'claude', label: 'Claude Code', glyph: 'C', available: existsSync(CLAUDE_EXE), model: claudeModel(settings) },
-    { id: 'codex', label: 'Codex', glyph: 'X', available: existsSync(CODEX_EXE), model: settings.get('codexModel') },
+    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings) },
+    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel') },
+    { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel },
     { id: 'pwsh', label: 'PowerShell', glyph: '>', available: true },
-    { id: 'bash', label: 'Git Bash', glyph: '$', available: existsSync(GIT_BASH) },
   ];
 }
 
 /**
- * @param {string} agentId
+ * @param {SpawnRequest} request
  * @param {string} folder
- * @param {{ headroomUrl?: string }} options
- * @returns {LaunchSpec}
+ * @param {{ headroomUrl?: string, hermesModel: string }} options
+ * @returns {Promise<LaunchSpec>}
  */
-export function launchSpec(agentId, folder, options) {
+export async function launchSpec(request, folder, options) {
+  const agentId = request.agent;
   const settings = readHydraSettings();
   const env = baseEnvironment();
   const perm = settings.get('perm') ?? '';
@@ -132,8 +144,11 @@ export function launchSpec(agentId, folder, options) {
       args.push(...codexPermissionArgs(perm));
       return { file: CODEX_EXE, args, env };
     }
-    case 'bash':
-      return { file: GIT_BASH, args: ['--login', '-i'], env: { ...env, CHERE_INVOKING: '1' } };
+    case 'hermes': {
+      const mode = request.mode ?? 'chat';
+      if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
+      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: options.hermesModel, perm }), env);
+    }
     case 'pwsh':
       return { file: PWSH, args: ['-NoLogo'], env };
     default:
