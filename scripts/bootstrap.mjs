@@ -105,22 +105,23 @@ log('2/6 Claude Code and Codex native binaries');
     chmodSync(path.join(claudeDir, 'claude'), 0o755);
   }
 
+  // Every Codex native build (win32, darwin, linux) is published as a
+  // version-suffixed build of the single @openai/codex package, never as its
+  // own package name — confirmed against the registry's own
+  // optionalDependencies map for all platforms, not just Mac.
   const codexDir = path.join(RUNTIME, 'agents', 'codex', 'vendor');
-  if (IS_WIN) {
-    const pkg = npmPack('@openai/codex-win32-x64@latest');
-    const target = 'x86_64-pc-windows-msvc';
-    cpSync(path.join(pkg, 'vendor', target), path.join(codexDir, target), { recursive: true });
-  } else {
-    const target = ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
-    // Codex's Mac/Linux builds are published as version suffixes of the base
-    // package, not separate package names (verified against the registry).
+  {
+    const target = IS_MAC ? (ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin') : 'x86_64-pc-windows-msvc';
+    const npmPlatform = IS_MAC ? 'darwin' : 'win32';
     const version = JSON.parse(runNpm(['view', '@openai/codex', 'version', '--json'], { stdio: 'pipe' }).toString());
     if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`Unexpected @openai/codex version from the registry: ${JSON.stringify(version)}`);
-    const pkg = npmPack(`@openai/codex@${version}-darwin-${ARCH}`);
+    const pkg = npmPack(`@openai/codex@${version}-${npmPlatform}-${ARCH}`);
     cpSync(path.join(pkg, 'vendor', target), path.join(codexDir, target), { recursive: true });
-    for (const bin of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) {
-      const p = path.join(codexDir, target, bin);
-      if (existsSync(p)) chmodSync(p, 0o755);
+    if (IS_MAC) {
+      for (const bin of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) {
+        const p = path.join(codexDir, target, bin);
+        if (existsSync(p)) chmodSync(p, 0o755);
+      }
     }
   }
 }
