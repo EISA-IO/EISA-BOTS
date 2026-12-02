@@ -157,7 +157,11 @@ log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
   mkdirSync(videoEditor, { recursive: true });
   const whisperDir = path.join(videoEditor, 'whisper.cpp');
   if (!existsSync(whisperDir)) {
-    run('git', ['clone', '--depth', '1', 'https://github.com/ggml-org/whisper.cpp.git', whisperDir]);
+    // whisper.cpp's Java bindings nest deep enough to exceed Windows' 260-char
+    // MAX_PATH once combined with any install path of real-world length —
+    // caught by running this on a long temp path; core.longpaths is scoped to
+    // this one clone, no global git/Windows config needed.
+    run('git', ['-c', 'core.longpaths=true', 'clone', '--depth', '1', 'https://github.com/ggml-org/whisper.cpp.git', whisperDir]);
   }
   const cliOut = path.join(whisperDir, 'build', 'bin', IS_WIN ? 'whisper-cli.exe' : 'whisper-cli');
   if (!existsSync(cliOut)) {
