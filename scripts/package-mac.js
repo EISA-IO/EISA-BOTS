@@ -6,8 +6,7 @@
 // layout. Must be run ON a Mac: node_modules/electron/dist and node-pty's
 // prebuild are whatever `npm install` resolved for the host OS, so running
 // this on Windows would package Windows binaries inside a Mac bundle shell.
-// This is the foundation for finishing Eisa Bots' Mac build on real
-// hardware — it has not been run on a Mac yet in this session.
+// Checked on a clean Apple Silicon Mac by .github/workflows/bootstrap-clean.yml.
 //
 //   npm run package:mac
 

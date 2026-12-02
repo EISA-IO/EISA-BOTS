@@ -232,9 +232,8 @@ const HEADROOM_MODULE = ['-m', 'headroom.cli'];
 /**
  * The in-folder Headroom venv's python, or undefined if it is not installed.
  * Never the user profile or PATH: Lite only runs what ships in data/.
- * `Scripts/python.exe` is Windows' venv layout, verified; POSIX venvs
- * (Mac/Linux) always use `bin/python` instead, unverified here since
- * Headroom's own Mac install is full Hydra's setup, not this repo's.
+ * `Scripts/python.exe` on Windows, `bin/python` on Mac (both checked by
+ * .github/workflows/bootstrap-clean.yml).
  */
 function headroomPython() {
   const python = path.join(HEADROOM_VENV, IS_WIN ? 'Scripts' : 'bin', IS_WIN ? 'python.exe' : 'python');

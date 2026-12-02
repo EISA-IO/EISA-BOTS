@@ -8,11 +8,8 @@
 // binaries, so git carries only this recipe and `npm run bootstrap`
 // reproduces the runtime/ and data/ trees on any machine.
 //
-// Windows paths and commands here are verified (this is where Eisa Bots is
-// actually developed and run today). The Mac branches are the foundation
-// for continuing development on real Mac hardware: the exact fetch
-// commands are verified against the real npm registry / GitHub releases,
-// but the resulting binaries have not been run on a Mac yet.
+// Both platforms are checked end to end on clean machines (a Windows machine
+// and an Apple Silicon Mac) by .github/workflows/bootstrap-clean.yml.
 
 import { execFileSync } from 'node:child_process';
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -246,9 +243,8 @@ log('4/11 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
       run(cmake, ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
     } else {
       // macOS ships clang via Xcode Command Line Tools (`xcode-select --install`
-      // if missing) and cmake via `brew install cmake` — unverified here, no Mac
-      // to run this branch on, but these are whisper.cpp's own documented
-      // Mac build requirements.
+      // if missing) and cmake via `brew install cmake`: whisper.cpp's own
+      // documented Mac build requirements.
       console.log('  Building whisper.cpp with the system toolchain (requires: xcode-select --install, brew install cmake)...');
       // GGML_OPENMP=OFF: Apple's own clang (Xcode CLT) has no built-in OpenMP
       // support at all (no libomp, no -fopenmp) unless the user separately

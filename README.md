@@ -5,10 +5,11 @@ in one tiled Electron window. On Windows, launch with `..\Eisa-Bots.cmd`,
 which starts the standalone build in `..\Eisa-Bots\Eisa-Bots.exe`.
 
 Windows is where this app is actually developed and run today. A macOS port
-is in progress (see "Mac" under Development) — the source is already
-platform-aware, real Mac Claude Code/Codex binaries are fetched by
-`npm run bootstrap`, and `npm run package:mac` builds the `.app`, but it has
-not yet been run end-to-end on real Mac hardware.
+is in progress (see "Mac" under Development): on a clean Apple Silicon Mac,
+`npm run bootstrap` installs and runs every tool and `npm run package:mac`
+builds the `.app` (checked by the "Bootstrap on clean machines" GitHub
+Actions workflow). The app window and its terminals have not yet been used
+interactively on a Mac.
 
 ## Self-contained
 
@@ -142,17 +143,18 @@ expected Python venv layout (`Scripts\python.exe` vs `bin/python`). Claude
 Code and Codex's real `darwin-arm64`/`darwin-x64` binaries are genuine npm
 packages (`@anthropic-ai/claude-code-darwin-*`, `@openai/codex@<version>-darwin-*`)
 and `npm run bootstrap` fetches them the same way it fetches the Windows
-ones — verified against the npm registry, but not yet run or tested on real
-Mac hardware, since this was built from a Windows machine.
+ones. The "Bootstrap on clean machines" workflow (GitHub Actions, run by
+hand) proves this on a clean Apple Silicon Mac and a clean Windows machine:
+every tool runs, the app's own checks find all four agents (including the
+Mac layouts of Hermes Agent's Python and Headroom's venv), typecheck and
+tests pass, and the app packages.
 
 To continue on an actual Mac:
 1. `git clone` this repo, `cd lite`, `npm install && npm run bootstrap`.
-2. `xcode-select --install` (clang, for whisper.cpp) and `brew install cmake
-   ffmpeg` if bootstrap says they're missing.
-3. `npm start` and work through whatever breaks — Hermes Agent's own Mac
-   Python layout (`storePython()` in `hermes.js`) and Headroom's Mac venv
-   layout (`headroomPython()` in `tools.js`) are both best-effort guesses
-   from each tool's documented conventions, not verified installs.
+2. `xcode-select --install` (clang, for whisper.cpp) and `brew install cmake`
+   if bootstrap says they're missing.
+3. `npm start` and use the app: the window and its terminals (node-pty, the
+   default `$SHELL`) are the part not yet exercised on a Mac.
 4. `npm run package:mac` builds `Eisa-Bots-mac\Eisa Bots.app`, unsigned —
    Gatekeeper blocks an unsigned app on any Mac but the one that built it
    until it's codesigned and notarized with an Apple Developer ID.

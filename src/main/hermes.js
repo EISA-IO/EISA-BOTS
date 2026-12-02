@@ -57,11 +57,9 @@ export const HERMES_MODES = {
  */
 
 /**
- * Hermes' pm-managed Python in the tool store (python-<version>-win32-x64 on
- * Windows, verified). pm's Mac directory naming and layout are not verified
- * in this session (no Mac to install on) but python-build-standalone's own
- * Mac/Linux releases always put the interpreter at bin/python3, unlike
- * Windows' top-level python.exe, so both layouts are tried here.
+ * Hermes' pm-managed Python in the tool store: a top-level python.exe on
+ * Windows, bin/python3 on Mac (both found by this function on clean machines
+ * in .github/workflows/bootstrap-clean.yml).
  */
 function storePython() {
   if (!existsSync(HERMES_TOOLS_DIR)) return undefined;

@@ -10,10 +10,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// Eisa Bots runs on Windows today; this is the seed of a macOS port, built
-// and committed from Windows (no Mac hardware in this session) so a real Mac
-// can pick up development immediately. Anything below marked "unverified on
-// Mac" is a best-effort guess from published layouts, not a tested path.
+// Eisa Bots runs on Windows today; the macOS paths below are checked on a
+// clean Apple Silicon Mac by .github/workflows/bootstrap-clean.yml.
 export const PLATFORM = process.platform;
 export const ARCH = process.arch;
 export const IS_WIN = PLATFORM === 'win32';
@@ -71,10 +69,7 @@ export const HERMES_TOOLS_DIR = path.join(RUNTIME_DIR, 'hermes-agent-tools');
 export const HERMES_HOME = path.join(DATA_DIR, 'eisa-hermes');
 
 // rtk (Rust Token Killer) and Headroom are fetched by `npm run bootstrap`
-// (step 10). Windows path verified; the Mac
-// binary name (no .exe) and venv layout (bin/python, not Scripts/python.exe)
-// are the documented cross-platform convention for each tool but unverified
-// here, since this session has no Mac to install them on.
+// (step 10); rtk has no .exe on Mac.
 export const RTK_EXE = path.join(DATA_DIR, 'bin', IS_WIN ? 'rtk.exe' : 'rtk');
 
 /** uv keeps its tools, managed Pythons and cache here, never in the user profile. */
