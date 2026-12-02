@@ -116,6 +116,10 @@ function npmPack(/** @type {string} */ spec) {
 // ---------------------------------------------------------------------------
 log('1/11 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
+// Electron 45 ships no install script; its binary (node_modules/electron/dist,
+// which `npm start` and both package scripts use) comes from its own
+// installer, which exits at once when the binary is already there.
+run(process.execPath, [path.join(LITE, 'node_modules', 'electron', 'install.js')], { cwd: LITE });
 
 // ---------------------------------------------------------------------------
 log('2/11 Claude Code and Codex native binaries');
@@ -186,9 +190,11 @@ log('3/11 FFmpeg, yt-dlp and a portable Python');
       path.join(DATA, 'bin', 'yt-dlp.exe'),
     );
   } else {
-    // Verified download names from ffmpeg's and yt-dlp's own release pages.
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg'))) {
-      console.log('  No portable static ffmpeg fetched for Mac yet — run `brew install ffmpeg` or see https://evermeet.cx/ffmpeg/ and place the binary at data/bin/ffmpeg.');
+      // Static macOS builds listed on ffmpeg.org: the pinned 9.0.1 builds
+      // Hermes Agent's own pm/lock.json uses.
+      const build = ARCH === 'arm64' ? 'arm64/1787073674_9.0.1' : 'amd64/1787081194_9.0.1';
+      for (const tool of ['ffmpeg', 'ffprobe']) await fetchBinaries(`https://ffmpeg.martin-riedl.de/download/macos/${build}/${tool}.zip`, [tool]);
     }
     await download(
       'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos',
@@ -507,4 +513,4 @@ log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
   run(spec.file, spec.args, { env: spec.env, timeout: 120_000 });
 }
 
-log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');
+log('Done. Anything that needs manual action (such as whisper.cpp\'s Xcode/cmake prerequisites on a Mac) is noted above.');

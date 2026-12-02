@@ -23,5 +23,8 @@
   "devDependencies": {
     "@types/node": "24.19.4",
     "typescript": "7.0.2"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
   }
 }
