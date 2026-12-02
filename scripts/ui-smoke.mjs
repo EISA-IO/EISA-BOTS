@@ -3,7 +3,8 @@
 // dialog, and fails unless both work. Needs a desktop session and a
 // completed `npm run bootstrap` (puppeteer-core lives in runtime/design-tools).
 //
-//   node scripts/ui-smoke.mjs
+//   node scripts/ui-smoke.mjs                 # the app from source
+//   node scripts/ui-smoke.mjs <app executable> # a packaged build
 
 import { execFileSync, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
@@ -19,7 +20,10 @@ const IS_WIN = process.platform === 'win32';
 const PORT = 9333;
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const app = spawn(electron, ['.', `--remote-debugging-port=${PORT}`], { cwd: LITE, stdio: 'inherit', env: { ...process.env, HYDRA_ROOT: ROOT } });
+const packaged = process.argv[2];
+const app = packaged
+  ? spawn(packaged, [`--remote-debugging-port=${PORT}`], { stdio: 'inherit' })
+  : spawn(electron, ['.', `--remote-debugging-port=${PORT}`], { cwd: LITE, stdio: 'inherit', env: { ...process.env, HYDRA_ROOT: ROOT } });
 let browser;
 for (let i = 0; i < 60 && !browser; i++) {
   await sleep(1000);

@@ -65,6 +65,10 @@ jobs:
           ls "../Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS"
           plutil -p "../Eisa-Bots-mac/Eisa Bots.app/Contents/Info.plist" | grep -E 'CFBundle(Name|Executable|Identifier)'
 
+      - name: Use the packaged Mac app
+        working-directory: lite
+        run: node scripts/ui-smoke.mjs "../Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS/Eisa Bots"
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 150
@@ -125,3 +129,7 @@ jobs:
         run: |
           npm run package
           ls ../Eisa-Bots/Eisa-Bots.exe
+
+      - name: Use the packaged Windows app
+        working-directory: lite
+        run: node scripts/ui-smoke.mjs ../Eisa-Bots/Eisa-Bots.exe

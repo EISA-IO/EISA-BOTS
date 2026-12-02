@@ -12,7 +12,7 @@
 
 import { execFileSync } from 'node:child_process';
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
+  chmodSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync,
 } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -84,6 +84,9 @@ copyPackage('@xterm/addon-fit', ['package.json', 'LICENSE', 'lib/addon-fit.mjs']
 copyPackage('@xterm/addon-webgl', ['package.json', 'LICENSE', 'lib/addon-webgl.mjs']);
 // node-pty: JS plus the prebuilt Mac binary for whichever arch `npm install` resolved.
 copyPackage('node-pty', ['package.json', 'LICENSE', 'lib', `prebuilds/${arch}`]);
+// npm unpacks spawn-helper without its executable bit; without it every
+// terminal fails with "posix_spawnp failed".
+chmodSync(path.join(app, 'node_modules', 'node-pty', 'prebuilds', arch, 'spawn-helper'), 0o755);
 
 console.log(`Packaged ${appBundle}`);
 console.log('Unsigned: Gatekeeper will block it on another Mac until it is codesigned and notarized.');

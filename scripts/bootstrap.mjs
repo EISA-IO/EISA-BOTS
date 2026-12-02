@@ -117,6 +117,14 @@ runNpm(['install'], { cwd: LITE });
 // which `npm start` and both package scripts use) comes from its own
 // installer, which exits at once when the binary is already there.
 run(process.execPath, [path.join(LITE, 'node_modules', 'electron', 'install.js')], { cwd: LITE });
+if (IS_MAC) {
+  // node-pty 1.1.0's npm tarball ships spawn-helper without its executable
+  // bit, so every terminal fails with "posix_spawnp failed" (found on a real Mac).
+  for (const target of ['darwin-arm64', 'darwin-x64']) {
+    const helper = path.join(LITE, 'node_modules', 'node-pty', 'prebuilds', target, 'spawn-helper');
+    if (existsSync(helper)) chmodSync(helper, 0o755);
+  }
+}
 
 // ---------------------------------------------------------------------------
 log('2/11 Claude Code and Codex native binaries');
