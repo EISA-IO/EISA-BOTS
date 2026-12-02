@@ -1,0 +1,6 @@
+# Shell wrappers must stay LF even on a Windows checkout (core.autocrlf=true
+# would give them CRLF, which sh rejects); cmd wrappers stay CRLF.
+bundled/bin/impeccable text eol=lf
+bundled/bin/whisper-transcribe text eol=lf
+*.sh text eol=lf
+*.cmd text eol=crlf

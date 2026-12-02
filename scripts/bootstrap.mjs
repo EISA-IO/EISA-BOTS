@@ -15,7 +15,7 @@
 // but the resulting binaries have not been run on a Mac yet.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,6 +30,11 @@ const PLATFORM = process.platform; // 'win32' | 'darwin'
 const ARCH = process.arch; // 'x64' | 'arm64'
 const IS_WIN = PLATFORM === 'win32';
 const IS_MAC = PLATFORM === 'darwin';
+
+// Third-party design tools, pinned to what was verified with Eisa Bots.
+const HALLMARK_COMMIT = '04977e15f3dfd6ee4b74c887dac3eb52665d6c92'; // Nutlope/hallmark 2.0.0
+const IMPECCABLE_CLI = '4.9.2'; // only runs the installer, which fetches Impeccable's current signed skill bundle
+const PUPPETEER_CORE = '25.18.1'; // drives Edge/Chrome for Hallmark's `sloplint --render`
 
 if (!IS_WIN && !IS_MAC) {
   console.error(`Unsupported platform: ${PLATFORM}. Eisa Bots targets Windows and macOS only.`);
@@ -88,11 +93,11 @@ function npmPack(/** @type {string} */ spec) {
 }
 
 // ---------------------------------------------------------------------------
-log('1/6 npm install (Eisa Bots app dependencies)');
+log('1/9 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
 
 // ---------------------------------------------------------------------------
-log('2/6 Claude Code and Codex native binaries');
+log('2/9 Claude Code and Codex native binaries');
 {
   const claudeDir = path.join(RUNTIME, 'agents', 'claude');
   mkdirSync(claudeDir, { recursive: true });
@@ -128,7 +133,7 @@ log('2/6 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/6 FFmpeg and yt-dlp');
+log('3/9 FFmpeg and yt-dlp');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -152,7 +157,7 @@ log('3/6 FFmpeg and yt-dlp');
 }
 
 // ---------------------------------------------------------------------------
-log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+log('4/9 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
 {
   const videoEditor = path.join(RUNTIME, 'video-editor');
   mkdirSync(videoEditor, { recursive: true });
@@ -216,7 +221,7 @@ log('4/6 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt bi
 }
 
 // ---------------------------------------------------------------------------
-log('5/6 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+log('5/9 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
 {
   const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
   mkdirSync(remotionProject, { recursive: true });
@@ -247,7 +252,7 @@ log('5/6 Remotion (npm-installed reference project for HyperFrames\' Remotion br
 }
 
 // ---------------------------------------------------------------------------
-log('6/6 HyperFrames Claude Code plugin');
+log('6/9 HyperFrames Claude Code plugin');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   const env = { ...process.env, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude'), DISABLE_AUTOUPDATER: '1' };
@@ -279,6 +284,55 @@ log('6/6 HyperFrames Claude Code plugin');
   } catch {
     console.log('  git lfs pull failed or timed out (network/auth issue, or git-lfs not installed) — HyperFrames\' own media assets may be missing.');
   }
+}
+
+// ---------------------------------------------------------------------------
+log('7/9 Eisa Bots\' own skills and command shims');
+{
+  const bundled = path.join(LITE, 'bundled');
+  cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
+  // .cmd wrappers serve cmd/PowerShell; their extensionless sh twins serve
+  // bash (Git Bash on Windows, where Claude's Bash tool never resolves a
+  // .cmd by bare name) and macOS.
+  for (const entry of readdirSync(path.join(bundled, 'bin'), { withFileTypes: true })) {
+    if (!IS_WIN && entry.name.endsWith('.cmd')) continue;
+    const dest = path.join(DATA, 'bin', entry.name);
+    cpSync(path.join(bundled, 'bin', entry.name), dest, { recursive: true });
+    if (!IS_WIN && entry.isFile()) chmodSync(dest, 0o755);
+  }
+}
+
+// ---------------------------------------------------------------------------
+log('8/9 Hallmark design skill (Nutlope/hallmark, pinned commit)');
+{
+  const src = path.join(TMP, 'hallmark');
+  run('git', ['init', '-q', src]);
+  run('git', ['-C', src, 'fetch', '-q', '--depth', '1', 'https://github.com/Nutlope/hallmark.git', HALLMARK_COMMIT]);
+  run('git', ['-C', src, '-c', 'core.longpaths=true', 'checkout', '-q', 'FETCH_HEAD']);
+  // Hallmark's own installer validates every theme and reference, then copies
+  // to ~/.claude/skills/hallmark. Eisa terminals run with HOME/USERPROFILE =
+  // data/, so that is data/.claude/skills/hallmark.
+  run(process.execPath, [path.join(src, 'skills', 'hallmark', 'scripts', 'install.mjs'), '--claude'], {
+    env: { ...process.env, HOME: DATA, USERPROFILE: DATA },
+  });
+}
+
+// ---------------------------------------------------------------------------
+log('9/9 Impeccable design skill + engine, and the browser driver for Hallmark');
+{
+  const designTools = path.join(RUNTIME, 'design-tools');
+  mkdirSync(designTools, { recursive: true });
+  const pkgJson = path.join(designTools, 'package.json');
+  if (!existsSync(pkgJson)) writeFileSync(pkgJson, JSON.stringify({ name: 'eisa-design-tools', private: true, version: '1.0.0' }, null, 2));
+  runNpm(['install', '--no-fund', '--no-audit', '--save-exact', `puppeteer-core@${PUPPETEER_CORE}`], { cwd: designTools });
+  // Impeccable's installer downloads its signed skill bundle and a
+  // checksum-verified engine into ~/.claude and ~/.impeccable (data/ here).
+  // --no-hooks: its design hook is opt-in (`impeccable hooks on`), since in
+  // Eisa it is wired into the shared Claude settings and fires in every project.
+  runNpm(['exec', '--yes', `impeccable@${IMPECCABLE_CLI}`, '--', 'install', '-y', '--providers=claude', '--scope=global', '--no-hooks'], {
+    cwd: DATA,
+    env: { ...process.env, HOME: DATA, USERPROFILE: DATA, CLAUDE_CONFIG_DIR: path.join(DATA, '.claude') },
+  });
 }
 
 log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');

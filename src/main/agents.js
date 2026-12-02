@@ -7,7 +7,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, PATH_PREPEND, UV_DIR,
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
 } from './paths.js';
 import { readHydraSettings } from './settings.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
@@ -92,7 +92,13 @@ export function baseEnvironment() {
     UV_NO_MODIFY_PATH: '1',
     COLORTERM: 'truecolor',
     TERM_PROGRAM: 'eisa-bots',
+    // Hallmark's `sloplint --render` finds puppeteer-core here.
+    HALLMARK_PUPPETEER: path.join(RUNTIME_DIR, 'design-tools'),
   });
+  // Hallmark only looks for Chrome itself; every Windows 11 has Edge, which
+  // is Chromium and drives the same way.
+  const edge = path.join(env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe');
+  if (IS_WIN && !env.CHROME_PATH && existsSync(edge)) env.CHROME_PATH = edge;
   return env;
 }
 

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Impeccable (pbakaus/impeccable): runs the launcher shipped inside the
+# installed skill, which picks the checksum-verified engine binary and
+# handles both macOS and Git Bash on Windows.
+exec "$(dirname "$0")/../.claude/skills/impeccable/scripts/impeccable" "$@"

@@ -23,6 +23,8 @@ installed and nothing is read from the user profile:
 | RTK, uv | `data\bin\` |
 | Headroom and its Python | `data\uv\` (run as `python -m headroom.cli`) |
 | Skills, plugins, logins, settings | `data\.claude\`, `data\.codex\`, `data\settings.txt` |
+| Hallmark, Impeccable (design skills) | `data\.claude\skills\`; Impeccable's engine in `data\.impeccable\`, Hallmark's browser driver in `runtime\design-tools\` |
+| Eisa's own skills and command shims | `lite\bundled\` (in git), copied into `data\` by `npm run bootstrap` |
 | Chromium profile and cache | `data\hydra-lite-profile\` |
 
 Verified by running the packaged app with PATH reduced to Windows itself and
@@ -53,6 +55,20 @@ settings in `data\settings.txt` apply unchanged.
 | Copy / paste | select + `Ctrl+C`, `Ctrl+V`, right-click; drop files to paste their paths |
 
 Panes glow red when an agent finishes work while you look elsewhere.
+
+## Tools
+
+Type `/eisa-toolbox` in any Claude terminal for the full guide: what every
+built-in tool does, its options, and how to start it. In short:
+
+| Tool | Start it |
+|---|---|
+| Hallmark: new pages that don't look AI-made | `/hallmark <what to build>`, `/hallmark redesign <path>`, `/hallmark audit <path>` |
+| Impeccable: refine or review an existing UI | `/impeccable init` once per project, then `/impeccable critique <target>` (24 commands) |
+| Impeccable CLI: AI-slop scan, no agent needed | `impeccable detect <dir, file or url>` |
+| Video editor (HyperFrames, FFmpeg, Whisper, yt-dlp, Remotion) | `/eisa-video-editor` |
+
+`Ctrl+Shift+S` lists every skill; Enter types it into the focused terminal.
 
 ## Token savings
 
@@ -89,8 +105,10 @@ npm install           # this app's own JS dependencies
 npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (Claude Code + Codex native binaries, ffmpeg/yt-dlp,
                         # whisper.cpp built from source, the HyperFrames
-                        # Claude plugin) into runtime\ and data\ — run this
-                        # once after cloning or pulling on a new machine
+                        # Claude plugin, Hallmark, Impeccable, and Eisa's own
+                        # skills and shims from bundled\) into runtime\ and
+                        # data\ — run this once after cloning or pulling on a
+                        # new machine
 npm start              # run from source (dev)
 npm run check          # TypeScript strict check of the JSDoc-typed sources
 npm test               # layout engine + CSP hash tests

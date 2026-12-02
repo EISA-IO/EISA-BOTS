@@ -1,0 +1,9 @@
+#!/bin/sh
+# Captions (Whisper) for the AI Video Editor skill: see whisper-transcribe-pkg/transcribe.py.
+# The .cmd twin serves cmd/PowerShell; this one serves bash (Git Bash on
+# Windows, where Claude's Bash tool never resolves .cmd files) and macOS.
+here=$(cd "$(dirname "$0")" && pwd)
+export PYTHONPATH="$here/../.local/lib/faster-whisper${PYTHONPATH:+:$PYTHONPATH}"
+py="$here/../../runtime/hermes/python/cpython-3.11-windows-x86_64-none/python.exe"
+[ -f "$py" ] || py=$(command -v python3 || command -v python)
+exec "$py" "$here/whisper-transcribe-pkg/transcribe.py" "$@"

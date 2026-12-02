@@ -1,0 +1,155 @@
+---
+name: eisa-toolbox
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, RTK, Caveman, Headroom or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+---
+
+# Eisa Bots toolbox
+
+Everything below is already installed inside Eisa Bots. Nothing goes on the
+host machine, and `npm run bootstrap` (in `lite/`) installs the same set on a
+new PC or Mac.
+
+## How to start any tool
+
+In any Claude terminal, pick one:
+
+1. **Type the slash command**, for example `/hallmark a booking page for a dentist`.
+2. **Press `Ctrl+Shift+S`** to open the Skills drawer. Arrow to a skill and
+   press Enter: it types the `/command` into the focused terminal.
+3. **Describe the job** ("design a landing page", "critique this page",
+   "help me make a video"). Claude picks the matching skill from its description.
+
+The command-line tools (`impeccable`, `whisper-transcribe`, `ffmpeg`,
+`ffprobe`, `yt-dlp`, `rtk`) are on PATH in every Eisa terminal: PowerShell,
+cmd, bash, and Claude's own Bash tool.
+
+## At a glance
+
+| Job | Tool | Start it |
+| --- | --- | --- |
+| Build a new page or site that does not look AI-made | Hallmark | `/hallmark <what to build>` |
+| Improve, review or audit a UI that already exists | Impeccable | `/impeccable critique <target>` |
+| Scan files or a URL for AI-slop design, no agent needed | Impeccable CLI | `impeccable detect <dir, file or url>` |
+| Make or edit a video, start to finish | Eisa Video Editor | `/eisa-video-editor`, or "help me make a video" |
+| Render HTML/CSS/JS to MP4 | HyperFrames | `/hyperframes` |
+| Captions from speech | Whisper | `whisper-transcribe <file> --srt out.srt` |
+| Cut, join, convert media | FFmpeg | `ffmpeg`, `ffprobe` |
+| Download a reference video | yt-dlp | `yt-dlp <url>` |
+| Video as a React project | Remotion | `npx create-video`, then `npx remotion studio` |
+| Careful, minimal code changes | Karpathy guidelines | `/karpathy-guidelines` |
+| Smaller shell output | RTK | automatic; `rtk gain` shows savings |
+| Shorter replies | Caveman | on by default; `/caveman-help` |
+| Context compression proxy | Headroom | the Headroom chip in the title bar |
+
+## Design: Hallmark or Impeccable?
+
+- **Hallmark builds something new.** It deals a theme, builds the page and
+  lints it in a real browser. It never touches an existing design unless you
+  name it (`/hallmark redesign` or `/hallmark audit`).
+- **Impeccable refines what exists.** Point it at a page or component and
+  steer it (`bolder`, `quieter`, `polish`...) or review it (`critique`, `audit`).
+
+Both refuse the usual AI tells: purple gradients, Inter everywhere, cards
+inside cards, an eyebrow above every heading, emoji icons, invented metrics.
+
+### Hallmark (Nutlope/hallmark 2.0.0)
+
+| Command | What it does |
+| --- | --- |
+| `/hallmark <prompt>` | Builds a new page. Offers three themes from a catalog of fifty that fit the prompt; you pick one. Builds the hero first, reviews it, then the rest. |
+| `/hallmark custom <prompt>` | Skips the themes and designs from your prompt alone, under the same rules. |
+| `/hallmark redesign <path>` | Full redesign: keeps content and wiring, changes the system and layout. Add "keep the layout" (restyle: colour, type, motion only) or "polish" / "keep our look" (fix only what looks generated). |
+| `/hallmark audit <path>` | Report only; changes nothing. |
+
+What it reads first: a `DESIGN.md` at the project root (a locked design
+system that overrides its themes), the project's fonts and palette, and your
+real product if you give it a URL or dev server (it takes the screenshots
+itself). Optional: set `TOGETHER_API_KEY` for AI-generated comps.
+
+Its scripts, if you want to run them yourself (bash form):
+
+```
+node "$CLAUDE_CONFIG_DIR/skills/hallmark/scripts/sloplint.mjs" <file-or-dir> [--render] [--json] [--scope page|component|app]
+node "$CLAUDE_CONFIG_DIR/skills/hallmark/scripts/theme.mjs" list
+node "$CLAUDE_CONFIG_DIR/skills/hallmark/scripts/capture.mjs" <url> [--routes /,/pricing] [--sizes desktop,phone] [--full]
+```
+
+- `sloplint` is the AI-slop linter: `FAIL` must be fixed, `REFLEX` fixed or
+  waived with a reason, `WARN` is advice. `--render` adds a real-browser pass
+  at several widths. It is pre-wired: puppeteer-core lives in
+  `runtime/design-tools`, and Windows uses Edge.
+- Optional edit-time lint hook, per project: run
+  `node "$CLAUDE_CONFIG_DIR/skills/hallmark/scripts/install-hook.mjs"` inside
+  the project. Add `--remove` to undo it.
+
+### Impeccable (pbakaus/impeccable 4.13.0)
+
+Once per project, run `/impeccable init`. It asks who the product is for and
+writes `PRODUCT.md`, which every later command reads. Optionally run
+`/impeccable document` to capture the existing look in `DESIGN.md`.
+
+Then run `/impeccable <command> <target>`. Narrow targets work best: one
+section reviewed closely beats a whole page at a glance.
+
+| Group | Commands |
+| --- | --- |
+| Steer | `bolder` (amplify a safe design), `quieter` (tone down a loud one), `distill` (remove what isn't needed), `colorize`, `typeset` (fonts, hierarchy), `layout` (spacing, rhythm), `animate`, `delight` (personality), `overdrive` (shaders, spring physics, scroll effects) |
+| Review | `critique` (scored UX review, ranked fixes), `audit` (accessibility, performance, theming, responsive; P0 to P3) |
+| Finish | `polish` (final pass), `harden` (errors, i18n, overflow, edge cases), `clarify` (copy), `adapt` (screen sizes), `optimize` (loading speed), `onboard` (first run, empty states) |
+| Iterate live | `live` (pick an element in your running dev server, cycle variants, accept one into source), `generate` (variants of a named element) |
+| Plan and set up | `shape` (plan the UX before code), `init`, `document`, `extract` (pull repeated patterns into a design system) |
+
+`/impeccable` alone lists everything. `/impeccable pin audit` turns `/audit`
+into its own shortcut. You can also just describe the change:
+`/impeccable redo this hero section`.
+
+The CLI works in any terminal, with no agent and no API key:
+
+```
+impeccable detect src/                      # scan a folder
+impeccable detect index.html                # scan one file
+impeccable detect https://example.com       # scan a rendered page (uses Edge or Chrome)
+impeccable detect --changed                 # only files git reports as changed
+impeccable detect --json | --github | --sarif   # machine output, Actions annotations, code scanning
+impeccable detect --list-rules              # every rule it checks
+impeccable detect --viewport 390x844 <url>  # phone-width pass
+```
+
+Automatic design check after every UI edit: run `impeccable hooks on` once.
+In Eisa Bots this is wired into the shared Claude settings, so it then runs
+in every project. Run `impeccable hooks off` inside a project to turn it off
+there, and `impeccable hooks status` to see the current state.
+
+Update it with `impeccable update --user`.
+
+## Video
+
+Start with `/eisa-video-editor`. It runs the whole loop: project folders,
+your style (brand sheet), cut, captions, storyboard review, render.
+
+| Tool | Options |
+| --- | --- |
+| HyperFrames skills | `/hyperframes` (read first), `/hyperframes-cli`, `/hyperframes-registry` (about 450 ready blocks: transitions, titles, captions, charts), `/media-use` (music, SFX, images, voiceover), `/reverse-any-video` (rebuild a video as an editable project), `/style-sampling`, `/slideshow`, `/figma`, `/remotion-to-hyperframes` |
+| HyperFrames CLI | `npx hyperframes init`, `preview`, `check`, `render`, `add <block>`, `catalog`, `snapshot`, `beats` |
+| `whisper-transcribe <file>` | `--srt out.srt`, `--txt out.txt`, `--model base.en` (English models bundled), `--engine fw` (faster-whisper, for other languages) |
+| `ffmpeg` / `ffprobe` | Standard FFmpeg; for example `ffmpeg -i in.mp4 -af silencedetect=n=-30dB:d=0.1 -f null -` finds pauses |
+| `yt-dlp <url>` | `-o "References/%(id)s.%(ext)s"` saves into the project's References folder |
+| Remotion | React video. Scaffold with `npx create-video`, then `npx remotion studio`, `npx remotion render`. A ready install sits in `runtime/video-editor/remotion-project`. |
+
+## Working style and token savers
+
+| Tool | What it does | Options |
+| --- | --- | --- |
+| Karpathy guidelines | Think before coding, simplest working change, touch only what the task needs, verify before calling it done | `/karpathy-guidelines`, or say "use karpathy" |
+| RTK | Compresses shell output before Claude reads it; a hook adds it automatically | `rtk gain`, `rtk gain --history`, `rtk discover` |
+| Caveman | Terse replies with all technical detail kept | `/caveman-help` lists the modes; say "normal mode" to stop |
+| Headroom | Compresses context through a local proxy (port 8787, about 150 MB RAM) | Click its chip in the title bar; new Claude terminals use it |
+
+The green "saved" button in the title bar adds up what these tools measured.
+
+## Keeping it current
+
+- New machine, or something is missing: `cd lite && npm install && npm run bootstrap`.
+- Hallmark is pinned to a tested commit (`HALLMARK_COMMIT` in
+  `lite/scripts/bootstrap.mjs`). Bump it there to update.
+- Impeccable: `impeccable update --user`.
