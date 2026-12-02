@@ -44,6 +44,11 @@ mkdirSync(TMP, { recursive: true });
 
 const log = (/** @type {string} */ msg) => console.log(`\n[bootstrap] ${msg}`);
 const run = (/** @type {string} */ cmd, /** @type {string[]} */ args, /** @type {import('node:child_process').ExecFileSyncOptions} */ opts = {}) => execFileSync(cmd, args, { stdio: 'inherit', ...opts });
+// On Windows, npm is npm.cmd (a shell shim, not a real .exe): spawning the
+// bare name without a shell throws ENOENT. git/tar/cmake are real
+// executables on both OSes and need no such mapping. Verified by running
+// this script end to end on Windows (see commit history).
+const NPM = IS_WIN ? 'npm.cmd' : 'npm';
 
 /** Downloads a URL to a local file with plain https (no extra dependency). */
 async function download(/** @type {string} */ url, /** @type {string} */ dest) {
@@ -57,7 +62,7 @@ async function download(/** @type {string} */ url, /** @type {string} */ dest) {
 /** npm pack a package into TMP and return the extracted `package/` dir. */
 function npmPack(/** @type {string} */ spec) {
   const before = new Set(readdirSync(TMP));
-  run('npm', ['pack', spec], { cwd: TMP });
+  run(NPM, ['pack', spec], { cwd: TMP });
   const tgz = readdirSync(TMP).find((f) => !before.has(f) && f.endsWith('.tgz'));
   if (!tgz) throw new Error(`npm pack ${spec} produced no tarball`);
   const dir = path.join(TMP, tgz.replace(/\.tgz$/, ''));
@@ -68,7 +73,7 @@ function npmPack(/** @type {string} */ spec) {
 
 // ---------------------------------------------------------------------------
 log('1/6 npm install (Eisa Bots app dependencies)');
-run('npm', ['install'], { cwd: LITE });
+run(NPM, ['install'], { cwd: LITE });
 
 // ---------------------------------------------------------------------------
 log('2/6 Claude Code and Codex native binaries');
@@ -94,7 +99,7 @@ log('2/6 Claude Code and Codex native binaries');
     const target = ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64-apple-darwin';
     // Codex's Mac/Linux builds are published as version suffixes of the base
     // package, not separate package names (verified against the registry).
-    const version = JSON.parse(run('npm', ['view', '@openai/codex', 'version', '--json'], { stdio: 'pipe' }).toString());
+    const version = JSON.parse(run(NPM, ['view', '@openai/codex', 'version', '--json'], { stdio: 'pipe' }).toString());
     const pkg = npmPack(`@openai/codex@${version}-darwin-${ARCH}`);
     cpSync(path.join(pkg, 'vendor', target), path.join(codexDir, target), { recursive: true });
     for (const bin of ['bin/codex', 'bin/codex-code-mode-host', 'codex-path/rg']) {
@@ -186,7 +191,7 @@ log('5/6 Remotion (npm-installed reference project for HyperFrames\' Remotion br
     const fs = await import('node:fs');
     fs.writeFileSync(pkgJson, JSON.stringify({ name: 'eisa-remotion-ref', private: true, version: '1.0.0' }, null, 2));
   }
-  run('npm', ['install', '--no-fund', '--no-audit', 'remotion', '@remotion/cli', '@remotion/renderer'], { cwd: remotionProject });
+  run(NPM, ['install', '--no-fund', '--no-audit', 'remotion', '@remotion/cli', '@remotion/renderer'], { cwd: remotionProject });
 }
 
 // ---------------------------------------------------------------------------
