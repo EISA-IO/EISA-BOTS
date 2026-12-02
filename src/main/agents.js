@@ -70,6 +70,9 @@ export function baseEnvironment() {
     XDG_CONFIG_HOME: path.join(DATA_DIR, '.config'),
     XDG_DATA_HOME: path.join(DATA_DIR, '.local', 'share'),
     NPM_CONFIG_CACHE: path.join(DATA_DIR, 'npm-cache'),
+    // faster-whisper (captions for the AI Video Editor skill) downloads its
+    // model through huggingface_hub, which defaults to the user profile.
+    HF_HOME: path.join(DATA_DIR, 'hf-cache'),
     // Hydra updates the bundled agents in place; their own updaters would
     // stack ~250 MB copies under data/ and then run those instead.
     DISABLE_AUTOUPDATER: '1',
