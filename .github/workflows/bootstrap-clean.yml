@@ -54,6 +54,10 @@ jobs:
         working-directory: lite
         run: npm run check && npm test
 
+      - name: Use the app window (terminals, model dropdown)
+        working-directory: lite
+        run: node scripts/ui-smoke.mjs
+
       - name: Package the Mac app
         working-directory: lite
         run: |
@@ -111,6 +115,10 @@ jobs:
       - name: Typecheck and tests
         working-directory: lite
         run: npm run check && npm test
+
+      - name: Use the app window (terminals, model dropdown)
+        working-directory: lite
+        run: node scripts/ui-smoke.mjs
 
       - name: Package the Windows app
         working-directory: lite
