@@ -89,13 +89,24 @@ const extractTar = (/** @type {string} */ archive, /** @type {string} */ dir) =>
  */
 const runNpm = (/** @type {string[]} */ args, /** @type {import('node:child_process').ExecFileSyncOptions} */ opts = {}) => execFileSync('npm', args, { stdio: 'inherit', shell: true, ...opts });
 
-/** Downloads a URL to a local file with plain https (no extra dependency). */
+/**
+ * Downloads a URL to a local file with plain https (no extra dependency).
+ * Retries: a single dropped connection ("other side closed") once failed a
+ * whole clean-machine run.
+ */
 async function download(/** @type {string} */ url, /** @type {string} */ dest) {
-  const res = await fetch(url, { redirect: 'follow' });
-  if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`);
-  const buf = Buffer.from(await res.arrayBuffer());
-  const fs = await import('node:fs');
-  fs.writeFileSync(dest, buf);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok) throw new Error(`GET ${url} -> ${res.status}`);
+      writeFileSync(dest, Buffer.from(await res.arrayBuffer()));
+      return;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      console.log(`  download failed (${error instanceof Error ? error.message : error}); retrying ${url}`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+    }
+  }
 }
 
 /** npm pack a package into TMP and return the extracted `package/` dir. */
