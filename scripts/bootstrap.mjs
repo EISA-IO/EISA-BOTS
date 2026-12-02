@@ -239,6 +239,18 @@ log('6/6 HyperFrames Claude Code plugin');
   } catch {
     console.log('  HyperFrames plugin install failed or was already present — check with `claude plugin list`.');
   }
+  // The marketplace clone checks out its large media files (changelog-video's
+  // sample assets etc.) as Git LFS pointers, not their actual content, since
+  // Claude Code's own installer never runs `git lfs pull` — caught by
+  // running this end to end and noticing the installer's own LFS warning. A
+  // separate try/catch so a missing git-lfs binary doesn't look like the
+  // plugin install itself failed.
+  try {
+    const marketplaceDir = path.join(DATA, '.claude', 'plugins', 'marketplaces', 'hyperframes');
+    if (existsSync(marketplaceDir)) run('git', ['lfs', 'pull'], { cwd: marketplaceDir });
+  } catch {
+    console.log('  git lfs pull failed (is git-lfs installed?) — HyperFrames\' own media assets may be missing.');
+  }
 }
 
 log('Done. Dependencies that need manual action (ffmpeg on a fresh Mac, whisper.cpp\'s Xcode/cmake prerequisites) are noted above.');
