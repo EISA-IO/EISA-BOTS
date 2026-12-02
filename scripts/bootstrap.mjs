@@ -326,6 +326,9 @@ log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunte
     const hydraPython = path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
     if (IS_WIN && existsSync(hydraPython)) {
       run(hydraPython, [path.join(seoRoot, 'scripts', 'runtime.py'), 'setup'], { env });
+    } else if (IS_MAC) {
+      // Its bash launcher finds a supported Python (Homebrew, python.org) itself.
+      run('bash', [path.join(seoRoot, 'scripts', 'claude-seo'), 'setup'], { env });
     } else {
       console.log('  claude-seo: run `/seo setup` once in a Claude terminal (needs Python 3.11-3.14).');
     }
