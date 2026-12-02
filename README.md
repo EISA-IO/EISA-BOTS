@@ -122,12 +122,6 @@ npm run package        # rebuild ..\Eisa-Bots\ (Windows, Electron runtime + runt
 npm run package:mac    # rebuild ..\Eisa-Bots-mac\ (macOS only — see below)
 ```
 
-On Windows, clone into a short folder (for example `C:\EisaBots\lite`; `runtime\`
-and `data\` are created beside `lite\`). Some installed Python packages sit
-deep inside `data\`, and Windows' 260-character path limit breaks them under a
-long path: claude-seo's setup then fails with "The filename or extension is
-too long".
-
 None of `runtime\`/`data\`'s fetched binaries are committed to git — they are
 multi-hundred-MB, platform-specific, and reproducible from `npm run
 bootstrap`, which is exactly what makes this repo small enough to clone and
