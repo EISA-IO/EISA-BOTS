@@ -223,9 +223,11 @@ function registerIpc() {
   handle('pty:spawn', async (/** @type {import('./agents.js').SpawnRequest & { cols: number, rows: number }} */ request) => {
     const folder = state.folder;
     if (!existsSync(folder)) throw new Error(`Working folder no longer exists: ${folder}. Pick another one.`);
+    const model = request.model === undefined ? undefined : String(request.model);
+    if (model !== undefined && !/^[\w.:/~@-]{1,160}$/.test(model)) throw new Error('Not a model id.');
     const headroomUrl = request.agent === 'claude' ? await ensureHeadroom() : undefined;
     const spec = await launchSpec(
-      { agent: request.agent, mode: request.mode, profile: request.profile },
+      { agent: request.agent, mode: request.mode, profile: request.profile, model },
       folder,
       { headroomUrl, hermesModel: state.hermesModel },
     );

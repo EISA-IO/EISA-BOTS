@@ -4,7 +4,7 @@
 // CODEX_HOME all inside data/), which is what makes the existing login,
 // skills, plugins and hooks apply to terminals started from Lite.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
@@ -20,6 +20,7 @@ import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './herme
  * @property {string} [icon]     The agent's own logo, served from the renderer folder.
  * @property {boolean} available
  * @property {string} [model]    Model the next spawn will use, for display.
+ * @property {{ id: string, label: string }[]} [models]  Choices for the new-terminal model dropdown.
  */
 
 /**
@@ -27,7 +28,29 @@ import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './herme
  * @property {string} agent
  * @property {string} [mode]     Hermes only: key of HERMES_MODES (default "chat").
  * @property {string} [profile]  Hermes only: the bot (profile) to run as.
+ * @property {string} [model]    This terminal only: overrides the configured model.
  */
+
+/** Current Claude Code models, each verified with `claude -p --model <id>`. */
+const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Opus 5.5' },
+  { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' },
+  { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+  { id: 'claude-fable-5-2', label: 'Fable 5.2' },
+];
+
+/** Codex's own cached model list (what its /model picker shows), best first. */
+function codexModels() {
+  try {
+    const cache = JSON.parse(readFileSync(path.join(CODEX_DIR, 'models_cache.json'), 'utf8'));
+    return (/** @type {{ slug: string, display_name: string, visibility: string, priority: number }[]} */ (cache.models))
+      .filter((m) => m.visibility === 'list')
+      .sort((a, b) => a.priority - b.priority)
+      .map((m) => ({ id: m.slug, label: m.display_name }));
+  } catch {
+    return [];
+  }
+}
 
 /**
  * @typedef {object} LaunchSpec
@@ -115,8 +138,8 @@ export function baseEnvironment() {
 export function listAgents(hermesModel) {
   const settings = readHydraSettings();
   return [
-    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings) },
-    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel') },
+    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings), models: CLAUDE_MODELS },
+    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: codexModels() },
     { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel },
     { id: 'pwsh', label: IS_WIN ? 'PowerShell' : 'Terminal', glyph: '>', available: true },
   ];
@@ -138,7 +161,7 @@ export async function launchSpec(request, folder, options) {
 
   switch (agentId) {
     case 'claude': {
-      const model = claudeModel(settings);
+      const model = request.model ?? claudeModel(settings);
       if (model) args.push('--model', model);
       const effort = settings.get('claudeEffort');
       if (effort) args.push('--effort', effort.toLowerCase());
@@ -153,7 +176,7 @@ export async function launchSpec(request, folder, options) {
       // config.toml's own model_provider may name Hydra's local Ollama setup,
       // which needs a proxy Lite does not run. Pin OpenAI on the command line,
       // as full Hydra does; other providers keep config.toml's choice.
-      const model = settings.get('codexModel');
+      const model = request.model ?? settings.get('codexModel');
       if ((settings.get('codexProvider') ?? 'openai') === 'openai') {
         args.push('-c', 'model_provider="openai"');
         if (model) args.push('--model', model);
@@ -166,7 +189,7 @@ export async function launchSpec(request, folder, options) {
     case 'hermes': {
       const mode = request.mode ?? 'chat';
       if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
-      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: options.hermesModel, perm }), env);
+      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: request.model ?? options.hermesModel, perm }), env);
     }
     case 'pwsh':
       return { file: SHELL, args: IS_WIN ? ['-NoLogo'] : ['-l'], env };

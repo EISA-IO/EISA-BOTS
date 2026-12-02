@@ -9,6 +9,8 @@ export interface AgentInfo {
   icon?: string;
   available: boolean;
   model?: string;
+  /** Choices for the new-terminal model dropdown (Claude, Codex). */
+  models?: { id: string; label: string }[];
 }
 
 export interface ToolStatus {
@@ -76,6 +78,8 @@ export interface SpawnRequest {
   mode?: string;
   /** Hermes only: the bot (profile) to run as. */
   profile?: string;
+  /** This terminal only: overrides the configured model. */
+  model?: string;
 }
 
 export interface InitPayload {

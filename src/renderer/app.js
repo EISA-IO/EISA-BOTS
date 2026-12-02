@@ -167,15 +167,15 @@ async function spawn(agentId, where, hermes = {}) {
       : 'No OpenRouter key yet: add it in the Hermes panel');
   }
   const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) } : available;
-  const title = await askTitle(agent);
-  if (title === null) return;
+  const choice = await askLaunch(agent, hermes);
+  if (choice === null) return;
   // The dialog is a pause; another spawn may have filled the last slot meanwhile.
   if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
 
   const id = app.nextPaneId++;
   const pane = new Pane(id, agent, paneHooks, app.state.renderer === 'gpu');
-  pane.launch = { agent: agentId, ...hermes };
-  pane.customTitle = title;
+  pane.launch = { agent: agentId, ...hermes, ...(choice.model ? { model: choice.model } : {}) };
+  pane.customTitle = choice.title;
   app.panes.set(id, pane);
   ui.stage.append(pane.el);
 
@@ -298,35 +298,57 @@ function toggleZoom(id) {
 /** @param {Pane} pane */
 function badgesFor(pane) {
   const on = (/** @type {string} */ id) => app.tools.find((t) => t.id === id)?.agents.includes(pane.agent.id);
-  return [on('rtk') && 'rtk', on('caveman') && 'cave', pane.headroom && 'hdrm'].filter((b) => typeof b === 'string');
+  const model = pane.launch.model && escapeHtml(pane.launch.model.split('/').pop() ?? pane.launch.model);
+  return [model, on('rtk') && 'rtk', on('caveman') && 'cave', pane.headroom && 'hdrm'].filter((b) => typeof b === 'string');
 }
 
 // ---------------------------------------------------------------- title
 
 /**
- * Asks for a short title before a terminal opens. Resolves to the title
- * ('' keeps the automatic name) or null when cancelled.
+ * Asks for a short title, and for Claude, Codex and Hermes chat a model,
+ * before a terminal opens. Resolves to the title ('' keeps the automatic
+ * name) and the model ('' keeps the configured one), or null when cancelled.
  * @param {AgentInfo} agent
- * @returns {Promise<string | null>}
+ * @param {{ mode?: string }} hermes
+ * @returns {Promise<{ title: string, model: string } | null>}
  */
-function askTitle(agent) {
+function askLaunch(agent, hermes) {
   const dialog = byId('title-dialog');
   const form = /** @type {HTMLFormElement} */ (byId('title-form'));
   const input = /** @type {HTMLInputElement} */ (byId('title-input'));
+  const select = /** @type {HTMLSelectElement} */ (byId('title-model'));
   byId('title-label').textContent = `Name this ${agent.label} terminal`;
   input.value = '';
+  // Only Hermes' chat takes --model; bots, routines and the wizards run on their own pins.
+  const pickable = agent.id === 'hermes' ? (hermes.mode ?? 'chat') === 'chat' : Boolean(agent.models?.length);
+  const fill = () => {
+    const choices = agent.id === 'hermes' ? app.models.map((m) => ({ id: m.id, label: m.id })) : agent.models ?? [];
+    select.innerHTML = [`<option value="">Default · ${escapeHtml(agent.model ?? 'agent default')}</option>`,
+      ...choices.filter((m) => m.id !== agent.model).map((m) =>
+        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label === m.id ? m.id : `${m.label} · ${m.id}`)}</option>`)].join('');
+  };
+  byId('title-model-row').hidden = !pickable;
+  if (pickable) {
+    fill();
+    if (agent.id === 'hermes' && app.models.length === 0) {
+      void hydra.hermesModels().then((models) => { app.models = models; if (!dialog.hidden) fill(); });
+    }
+  }
   dialog.hidden = false;
   input.focus();
   return new Promise((resolve) => {
     const done = new AbortController();
-    const finish = (/** @type {string | null} */ value) => {
+    const finish = (/** @type {{ title: string, model: string } | null} */ value) => {
       done.abort();
       dialog.hidden = true;
       resolve(value);
     };
-    form.addEventListener('submit', (event) => { event.preventDefault(); finish(input.value.trim()); }, { signal: done.signal });
-    input.addEventListener('keydown', (event) => {
+    const submit = () => finish({ title: input.value.trim(), model: pickable ? select.value : '' });
+    form.addEventListener('submit', (event) => { event.preventDefault(); submit(); }, { signal: done.signal });
+    form.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); finish(null); }
+      // A select swallows Enter instead of submitting its form.
+      else if (event.key === 'Enter' && event.target === select) { event.preventDefault(); submit(); }
     }, { signal: done.signal });
     dialog.addEventListener('mousedown', (event) => { if (event.target === dialog) finish(null); }, { signal: done.signal });
   });

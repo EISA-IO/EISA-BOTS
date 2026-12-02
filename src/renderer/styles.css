@@ -747,7 +747,8 @@ kbd {
 /* Title asked before every new terminal. */
 .title-form { gap: 8px; width: min(440px, calc(100vw - 32px)); padding: 14px; }
 .title-form label { font: 600 12px var(--ui); color: var(--muted); }
-.title-form input {
+.title-model { display: flex; flex-direction: column; gap: 8px; }
+.title-form input, .title-form select {
   height: 38px;
   padding: 0 10px;
   border: 1px solid var(--line);
@@ -757,5 +758,5 @@ kbd {
   background: var(--bg);
   font: 14px var(--ui);
 }
-.title-form input:focus { border-color: var(--accent); }
+.title-form input:focus, .title-form select:focus { border-color: var(--accent); }
 .title-form .drawer-note { margin: 0; }

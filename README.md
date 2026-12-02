@@ -41,7 +41,7 @@ settings in `data\settings.txt` apply unchanged.
 
 | Action | How |
 |---|---|
-| New terminal | click an agent chip, or `Ctrl+Shift+T` (default agent) |
+| New terminal | click an agent chip, or `Ctrl+Shift+T` (default agent); the dialog names it and, for Claude, Codex and Hermes chat, picks its model (Default keeps the configured one) |
 | Place a new terminal | drag an agent chip onto the edge of a pane |
 | Move / swap a terminal | drag its header onto another pane's edge / middle |
 | Resize | drag a gutter; double-click it to equalize; `Ctrl+Alt+Shift+Arrow` |
