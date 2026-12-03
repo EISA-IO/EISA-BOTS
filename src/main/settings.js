@@ -5,7 +5,7 @@
 //  - data/eisa-bots.json holds what only Eisa Bots cares about (folders,
 //    layout, the Hermes model).
 
-import { closeSync, fsyncSync, openSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs';
 import { SETTINGS_FILE, LITE_STATE_FILE, LEGACY_STATE_FILE, HYDRA_ROOT } from './paths.js';
 
 /** OpenRouter model every new Hermes terminal starts on until the user picks another. */
@@ -62,12 +62,30 @@ export function readLiteState() {
   const fallback = { folder: HYDRA_ROOT, recent: [], defaultAgent: 'claude', renderer: 'lean', hermesModel: DEFAULT_HERMES_MODEL };
   for (const file of [LITE_STATE_FILE, LEGACY_STATE_FILE]) {
     try {
-      return { ...fallback, ...JSON.parse(readFileSync(file, 'utf8')) };
+      /** @type {LiteState} */
+      const state = { ...fallback, ...JSON.parse(readFileSync(file, 'utf8')) };
+      // Folders from another PC (or a drive that is not plugged in) are dropped,
+      // so a new terminal never starts in a folder that is not there.
+      const recent = (Array.isArray(state.recent) ? state.recent : []).filter((f) => typeof f === 'string' && isDir(f));
+      const folder = typeof state.folder === 'string' && isDir(state.folder) ? state.folder : recent[0] ?? HYDRA_ROOT;
+      return { ...state, folder, recent };
     } catch {
       // Missing or unreadable: try the pre-rebrand file, then the defaults.
     }
   }
   return fallback;
+}
+
+/** @param {string} folder */
+function isDir(folder) {
+  // A network share (\\server\share) is kept unchecked: statting an offline
+  // one blocks start-up for the network timeout, once per entry.
+  if (/^[\\/]{2}/.test(folder)) return true;
+  try {
+    return statSync(folder).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** @param {LiteState} state */

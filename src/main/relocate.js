@@ -1,0 +1,249 @@
+// Keeps the Hydra folder working after it is moved or copied to another
+// drive or another PC.
+//
+// Almost everything is found relative to the app, but a few files written by
+// Python tooling record the folder by absolute path: every venv's pyvenv.cfg
+// (`home = <base Python>`), Hermes' install facts and its editable-install
+// finder, and the hook wrappers in data/bin. The last folder the app ran from
+// is kept in data/eisa-bots-root.txt; when it differs, those absolute paths
+// are rewritten to the new location before anything is spawned.
+//
+// Hermes' pm also names each install's state folder after its checkout path
+// (installs/<sha256 of runtime\hermes-agent>[:16], install_key in
+// pm/environments.py), so that folder is renamed to the new path's key;
+// otherwise Hermes finds no environment and stops with "run hermes pm repair".
+
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, DATA_DIR, HERMES_DIR, HERMES_HOME, HEADROOM_VENV, HYDRA_ROOT, IS_WIN, LITE_STATE_FILE, MEDIA_VENV, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
+
+const ROOT_FILE = path.join(DATA_DIR, 'eisa-bots-root.txt');
+const POWERSHELL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
+/**
+ * A PowerShell single-quoted string. PowerShell also ends such a string at the
+ * typographic quotes U+2018-U+201B, so those are doubled too.
+ * @param {string} s
+ */
+export function psQuote(s) {
+  return `'${s.replace(/['\u2018-\u201B]/g, (q) => q + q)}'`;
+}
+
+/**
+ * Rewrites absolute paths left by a previous location. Never throws: a
+ * failed repair only costs the tool that needed it, not app start-up.
+ * @returns {{ from: string, files: number } | undefined}  What was repaired, if anything.
+ */
+export function repairMovedFolder() {
+  try {
+    const previous = previousRoot();
+    let files = 0;
+    if (previous && !samePath(previous, HYDRA_ROOT)) {
+      /** @type {[string, string][]} */
+      const pairs = [[previous, HYDRA_ROOT]];
+      const keys = moveHermesInstall(previous);
+      if (keys) pairs.push(keys);
+      dropGatewayRecords();
+      repointShortcut();
+      for (const file of filesToRepair()) {
+        // One locked or read-only file must not stop the rest, nor keep the
+        // new root from being recorded.
+        try {
+          if (rewrite(file, pairs)) files++;
+        } catch {
+          // That one tool keeps the old path; everything else is fixed.
+        }
+      }
+    }
+    if (!previous || !samePath(previous, HYDRA_ROOT) || readText(ROOT_FILE)?.trim() !== HYDRA_ROOT) {
+      writeFileSync(ROOT_FILE, `${HYDRA_ROOT}\n`);
+    }
+    return previous && !samePath(previous, HYDRA_ROOT) ? { from: previous, files } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Hermes' install key for a checkout path, as Python computes it:
+ * sha256(str(Path(project_root).resolve()))[:16].
+ * @param {string} checkout
+ */
+function hermesInstallKey(checkout) {
+  return createHash('sha256').update(checkout, 'utf8').digest('hex').slice(0, 16);
+}
+
+/**
+ * Renames installs/<old key> to installs/<new key>.
+ * @param {string} previous  The old Hydra root.
+ * @returns {[string, string] | undefined}  [old key, new key] whenever they differ,
+ *   so files still naming the old key are fixed even if the rename happened on
+ *   an earlier, interrupted start.
+ */
+function moveHermesInstall(previous) {
+  if (!existsSync(HERMES_DIR)) return undefined;
+  const installs = path.join(HERMES_HOME, 'installs');
+  const oldKey = hermesInstallKey(path.join(path.resolve(previous), 'runtime', 'hermes-agent'));
+  // Python's resolve() returns the on-disk spelling; realpath.native matches it.
+  const newKey = hermesInstallKey(realpathSync.native(HERMES_DIR));
+  const from = path.join(installs, oldKey);
+  const to = path.join(installs, newKey);
+  if (oldKey === newKey) return undefined;
+  if (existsSync(from) && !existsSync(to)) renameSync(from, to);
+  return [oldKey, newKey];
+}
+
+/**
+ * The root "Eisa Bots.lnk" shortcut stores the old exe path; point it at this
+ * exe so double-clicking it still works.
+ */
+function repointShortcut() {
+  const link = path.join(HYDRA_ROOT, 'Eisa Bots.lnk');
+  // Packaged Windows app only: a dev run's execPath is electron.exe.
+  if (!IS_WIN || !existsSync(link) || path.basename(process.execPath).toLowerCase() !== 'eisa-bots.exe') return;
+  const quote = psQuote;
+  const script = `$l=(New-Object -ComObject WScript.Shell).CreateShortcut(${quote(link)});`
+    + `$l.TargetPath=${quote(process.execPath)};$l.WorkingDirectory=${quote(path.dirname(process.execPath))};`
+    + `$l.IconLocation=${quote(`${process.execPath},0`)};$l.Save()`;
+  // Hidden and in the background: start-up does not wait on PowerShell.
+  execFile(POWERSHELL, ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true }, () => {});
+}
+
+/**
+ * The copied gateway records describe a gateway of the old folder (its pid,
+ * its HERMES_HOME). Hermes treats a record naming another home as another
+ * profile's gateway, and a new gateway keeps that stale home when it updates
+ * the record, so chat panes never connect. Nothing runs from the new folder
+ * yet, so they are only removed; the next gateway writes fresh ones.
+ */
+function dropGatewayRecords() {
+  const homes = [HERMES_HOME, ...list(path.join(HERMES_HOME, 'profiles')).map((p) => path.join(HERMES_HOME, 'profiles', p))];
+  for (const home of homes) {
+    for (const name of ['gateway_state.json', 'gateway.pid', 'gateway.lock']) {
+      try {
+        rmSync(path.join(home, name), { force: true });
+      } catch {
+        // A locked record is left; Hermes then reports the conflict itself.
+      }
+    }
+  }
+}
+
+/**
+ * Where the folder was last time: the recorded root, else (first run after
+ * an update that added the record) worked out from a venv's base Python.
+ */
+function previousRoot() {
+  const recorded = readText(ROOT_FILE)?.trim();
+  if (recorded) return recorded;
+  for (const venv of [MEDIA_VENV, HEADROOM_VENV]) {
+    const home = /^home\s*=\s*(.+)$/m.exec(readText(path.join(venv, 'pyvenv.cfg')) ?? '')?.[1].trim();
+    // Its base Python still exists: the folder has not moved.
+    if (!home || existsSync(home)) continue;
+    // home is <root>\runtime\hermes\python\<ver> or <root>\data\uv\python\<ver>;
+    // a root that itself contains a "data" or "runtime" folder must still parse.
+    const match = /^(.*)[\\/](?:runtime[\\/]hermes[\\/]python|data[\\/]uv[\\/]python)[\\/][^\\/]+[\\/]?$/i.exec(home);
+    if (match) return match[1];
+  }
+  return undefined;
+}
+
+/** Every file known to hold the folder's absolute path. */
+function filesToRepair() {
+  const files = [
+    // Working folder, recent folders and the saved terminals' folders, when
+    // they were inside the Hydra folder (projects kept next to the app).
+    LITE_STATE_FILE, WORKSPACE_FILE, WORKSPACE_LAST_FILE,
+    path.join(MEDIA_VENV, 'pyvenv.cfg'),
+    path.join(HEADROOM_VENV, 'pyvenv.cfg'),
+    path.join(HEADROOM_VENV, 'uv-receipt.toml'),
+  ];
+  // Claude's per-folder trust and settings, Codex's hooks, marketplaces and
+  // instructions, and the app-store guard's install record.
+  files.push(path.join(CLAUDE_DIR, '.claude.json'), path.join(CODEX_DIR, 'config.toml'), path.join(CODEX_DIR, 'AGENTS.md'));
+  for (const name of list(path.join(AGENTS_DIR, 'skills'))) files.push(path.join(AGENTS_DIR, 'skills', name, '.guards'));
+  // Hook wrappers that call bash/python by absolute path.
+  for (const name of list(path.join(DATA_DIR, 'bin'))) {
+    if (/\.(cmd|bat|ps1|sh)$/i.test(name)) files.push(path.join(DATA_DIR, 'bin', name));
+  }
+  // Hermes' pm keeps relocatable venvs, but their base Python, its install
+  // facts and the editable install of the agent itself are absolute.
+  const installs = path.join(HERMES_HOME, 'installs');
+  for (const install of list(installs)) {
+    const root = path.join(installs, install);
+    files.push(path.join(root, 'facts.json'));
+    const venvs = [
+      ...list(path.join(root, 'environments')).map((e) => path.join(root, 'environments', e, 'venv')),
+      ...list(path.join(root, 'test-environment')).map((e) => path.join(root, 'test-environment', e, 'venv')),
+      ...list(path.join(root, 'pm-runtime', 'generations')).map((g) => path.join(root, 'pm-runtime', 'generations', g)),
+    ];
+    for (const venv of venvs) {
+      files.push(path.join(venv, 'pyvenv.cfg'));
+      const site = path.join(venv, 'Lib', 'site-packages');
+      for (const name of list(site)) {
+        if (/^__editable__.*\.py$/i.test(name) || /\.pth$/i.test(name)) files.push(path.join(site, name));
+        if (/\.dist-info$/i.test(name)) files.push(path.join(site, name, 'direct_url.json'));
+      }
+    }
+  }
+  return files.filter((file) => existsSync(file));
+}
+
+/**
+ * Replaces each old path or key with its new one in every spelling a file may use:
+ * native (G:\x), forward slashes (G:/x), JSON-escaped (G:\\x) and file URLs.
+ * @param {string} file
+ * @param {[string, string][]} pairs  [old, new]: the roots, and Hermes' install keys.
+ * @returns {boolean} Whether the file changed.
+ */
+function rewrite(file, pairs) {
+  if (statSync(file).size > 4 * 1024 * 1024) return false;
+  const text = readFileSync(file, 'utf8');
+  // Not UTF-8 (an ANSI .cmd with accented paths): decoding replaced bytes, and
+  // writing it back would corrupt them. Leave it alone.
+  if (text.includes('\uFFFD')) return false;
+  const fwd = (/** @type {string} */ p) => p.replace(/\\/g, '/');
+  const spellings = pairs.flatMap(([from, to]) => [
+    [from.replace(/\//g, '\\'), to.replace(/\//g, '\\')],
+    [fwd(from), fwd(to)],
+    [from.replace(/[\\/]/g, '\\\\'), to.replace(/[\\/]/g, '\\\\')],
+  ]);
+  let next = text;
+  for (const [a, b] of spellings) next = replaceAllInsensitive(next, a, b);
+  if (next === text) return false;
+  writeFileSync(file, next);
+  return true;
+}
+
+/** @param {string} text @param {string} find @param {string} replacement */
+function replaceAllInsensitive(text, find, replacement) {
+  if (!find) return text;
+  const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Only whole path prefixes: G:\hydra-v5 must not match G:\hydra-v5-old.
+  return text.replace(new RegExp(`${escaped}(?=[\\\\/"'\\s;]|$)`, 'gim'), () => replacement);
+}
+
+/** @param {string} a @param {string} b */
+function samePath(a, b) {
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+}
+
+/** @param {string} dir */
+function list(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** @param {string} file */
+function readText(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return undefined;
+  }
+}

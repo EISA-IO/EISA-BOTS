@@ -9,6 +9,8 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, HERMES_HOME } from './paths.js';
+import { CATEGORIES, categorize } from './skill-categories.js';
+import { githubRepo, marketplaceRepos, sourceResolver } from './skill-sources.js';
 
 /**
  * @typedef {object} Skill
@@ -19,11 +21,32 @@ import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, HERMES_HOME } from './paths.js';
  * @property {boolean} [command]   True for a plugin's own slash command (commands/*.md),
  *                                 invoked bare (e.g. "/hunt"), not namespaced to its plugin
  *                                 the way a skill is.
+ * @property {string} category     Drawer section (see skill-categories.js).
+ * @property {string} [repo]       GitHub owner/repo it was installed from, when recorded.
+ * @property {boolean} featured    Installed from someone's GitHub repo (not Eisa Bots' own
+ *                                 skills, not Hermes' built-ins); listed first in its section.
  */
 
-/** @returns {Skill[]} */
+/** @typedef {Omit<Skill, 'category' | 'featured'>} RawSkill */
+
+/** Repos whose skills ship with the app itself rather than being added from GitHub. */
+const BUILT_IN_REPOS = new Set(['EISA-IO/EISA-BOTS', 'NousResearch/hermes-agent']);
+
+/** @returns {Skill[]} Sorted by category (in CATEGORIES order), GitHub skills first, then name. */
 export function listSkills() {
-  /** @type {Skill[]} */
+  const rank = (/** @type {string} */ category) => CATEGORIES.indexOf(category);
+  const repoOf = sourceResolver();
+  return collectSkills()
+    .map((skill) => {
+      const repo = skill.repo ?? repoOf(skill.name, skill.agent);
+      return { ...skill, category: categorize(skill), repo, featured: !!repo && !BUILT_IN_REPOS.has(repo) };
+    })
+    .sort((a, b) => rank(a.category) - rank(b.category) || Number(b.featured) - Number(a.featured) || a.name.localeCompare(b.name));
+}
+
+/** @returns {RawSkill[]} */
+function collectSkills() {
+  /** @type {RawSkill[]} */
   const skills = [
     ...scanDir(path.join(CLAUDE_DIR, 'skills'), 'claude', 'bundled', ''),
     ...pluginSkills(),
@@ -37,22 +60,27 @@ export function listSkills() {
   for (const skill of scanDir(path.join(AGENTS_DIR, 'skills'), 'codex', 'agents', '')) {
     if (!known.has(skill.name)) { skills.push(skill); known.add(skill.name); }
   }
-  return skills.sort((a, b) => a.name.localeCompare(b.name));
+  return skills;
 }
 
 /** Skills (and slash commands) shipped inside enabled Claude plugins. */
 function pluginSkills() {
   const settings = readJson(path.join(CLAUDE_DIR, 'settings.json'));
   const installed = readJson(path.join(CLAUDE_DIR, 'plugins', 'installed_plugins.json'));
-  /** @type {Skill[]} */
+  const marketplaces = marketplaceRepos();
+  /** @type {RawSkill[]} */
   const skills = [];
   for (const [key, entries] of Object.entries(installed?.plugins ?? {})) {
     if (settings?.enabledPlugins?.[key] !== true) continue;
     const plugin = key.split('@')[0];
     const installPath = Array.isArray(entries) ? entries[0]?.installPath : undefined;
     if (typeof installPath !== 'string') continue;
-    skills.push(...scanDir(path.join(installPath, 'skills'), 'claude', plugin, `${plugin}:`));
-    skills.push(...scanCommands(path.join(installPath, 'commands'), plugin));
+    // The plugin's own manifest names its repo; else the marketplace it came from.
+    const manifest = readJson(path.join(installPath, '.claude-plugin', 'plugin.json'));
+    const repo = githubRepo(manifest?.repository?.url ?? manifest?.repository) ?? githubRepo(manifest?.homepage)
+      ?? marketplaces.get(key.split('@')[1] ?? '')?.repo;
+    skills.push(...scanDir(path.join(installPath, 'skills'), 'claude', plugin, `${plugin}:`, repo));
+    skills.push(...scanCommands(path.join(installPath, 'commands'), plugin, repo));
   }
   return skills;
 }
@@ -63,11 +91,12 @@ function pluginSkills() {
  * "/plugin:hunt".
  * @param {string} dir
  * @param {string} source
- * @returns {Skill[]}
+ * @param {string} [repo]
+ * @returns {RawSkill[]}
  */
-function scanCommands(dir, source) {
+function scanCommands(dir, source, repo) {
   if (!existsSync(dir)) return [];
-  /** @type {Skill[]} */
+  /** @type {RawSkill[]} */
   const commands = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
@@ -83,6 +112,7 @@ function scanCommands(dir, source) {
       agent: 'claude',
       source,
       command: true,
+      repo,
     });
   }
   return commands;
@@ -102,11 +132,12 @@ function hermesSkills() {
  * @param {'claude' | 'codex' | 'hermes'} agent
  * @param {string} source
  * @param {string} prefix
- * @returns {Skill[]}
+ * @param {string} [repo]  The plugin's repo; else the skill's own homepage/repository link.
+ * @returns {RawSkill[]}
  */
-function scanDir(dir, agent, source, prefix) {
+function scanDir(dir, agent, source, prefix, repo) {
   if (!existsSync(dir)) return [];
-  /** @type {Skill[]} */
+  /** @type {RawSkill[]} */
   const skills = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
@@ -122,6 +153,7 @@ function scanDir(dir, agent, source, prefix) {
       description: meta.description ?? '',
       agent,
       source,
+      repo: repo ?? githubRepo(meta.homepage ?? meta.repository),
     });
   }
   return skills;

@@ -11,9 +11,10 @@ import { execFile, spawn } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { CLAUDE_DIR, CODEX_DIR, HEADROOM_VENV, HERMES_HOME, IS_WIN, RTK_EXE, UV_DIR } from './paths.js';
+import { CLAUDE_DIR, CODEX_DIR, HEADROOM_VENV, HERMES_HOME, HYDRA_ROOT, IS_WIN, RTK_EXE, UV_DIR } from './paths.js';
 import { baseEnvironment } from './agents.js';
 import { readHydraSettings, writeHydraSetting } from './settings.js';
+import { log } from './crashlog.js';
 
 const run = promisify(execFile);
 
@@ -110,7 +111,7 @@ export async function setHeadroom(on) {
  */
 export async function ensureHeadroom() {
   if (readHydraSettings().get('headroom') !== '1') return undefined;
-  if (await headroomLifetime()) return HEADROOM_URL;
+  if (await headroomLifetime()) return (await proxyIsOurs()) ? HEADROOM_URL : undefined;
   const binary = headroomPython();
   if (!binary) return undefined;
   if (!headroomChild || headroomChild.exitCode !== null) {
@@ -120,11 +121,38 @@ export async function ensureHeadroom() {
     headroomChild.on('error', () => { headroomChild = undefined; });
   }
   for (let waited = 0; waited < 20_000; waited += 250) {
-    if (await headroomLifetime()) return HEADROOM_URL;
+    if (await headroomLifetime()) return (await proxyIsOurs()) ? HEADROOM_URL : undefined;
     if (headroomChild?.exitCode !== null) return undefined; // crashed: stop waiting
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
   return undefined;
+}
+
+/** @type {Map<number, boolean>} pid -> its program lives inside the Hydra folder */
+const trustedPids = new Map();
+
+/**
+ * Claude's credentials go to whatever listens on the Headroom port, so on
+ * Windows the listener must be a program inside the Hydra folder (Eisa's or
+ * full Hydra's Headroom), not any local process that took the port first.
+ */
+async function proxyIsOurs() {
+  if (!IS_WIN) return true;
+  try {
+    const { stdout } = await run('netstat.exe', ['-ano', '-p', 'TCP'], { windowsHide: true, timeout: 10_000 });
+    const line = stdout.split(/\r?\n/).find((l) => new RegExp(`^\\s*TCP\\s+127\\.0\\.0\\.1:${HEADROOM_PORT}\\s+\\S+\\s+LISTENING\\s+(\\d+)`).test(l));
+    const pid = Number(line?.trim().split(/\s+/).at(-1));
+    if (!pid) return false;
+    if (!trustedPids.has(pid)) {
+      const { stdout: exe } = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid}).Path`], { windowsHide: true, timeout: 10_000 });
+      const inside = path.resolve(exe.trim()).toLowerCase().startsWith(path.resolve(HYDRA_ROOT).toLowerCase() + path.sep);
+      if (!inside) log(`headroom: port ${HEADROOM_PORT} is held by ${exe.trim() || `pid ${pid}`}, outside the Hydra folder; not used`);
+      trustedPids.set(pid, inside);
+    }
+    return trustedPids.get(pid) ?? false;
+  } catch {
+    return false;
+  }
 }
 
 /** Stops the proxy only if Lite started it; a proxy owned by Hydra stays. */

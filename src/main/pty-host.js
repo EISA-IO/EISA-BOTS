@@ -12,6 +12,9 @@ import pty from 'node-pty';
 const FLUSH_MS = 5;
 const HIGH_WATERMARK = 256 * 1024;
 const LOW_WATERMARK = 32 * 1024;
+// Recent output kept per terminal so a reloaded window (after a renderer
+// crash) can redraw what was on screen instead of showing a blank pane.
+const TAIL_CHARS = 256 * 1024;
 export const MAX_TERMINALS = 8;
 
 /**
@@ -21,6 +24,8 @@ export const MAX_TERMINALS = 8;
  * @property {ReturnType<typeof setTimeout> | undefined} timer
  * @property {number} unacked
  * @property {boolean} paused
+ * @property {string[]} tail     Last TAIL_CHARS of output already sent, in chunks.
+ * @property {number} tailLength
  */
 
 /**
@@ -65,7 +70,7 @@ export class PtyHost {
       useConptyDll: true,
     });
     /** @type {Session} */
-    const session = { pty: proc, pending: [], timer: undefined, unacked: 0, paused: false };
+    const session = { pty: proc, pending: [], timer: undefined, unacked: 0, paused: false, tail: [], tailLength: 0 };
     this.#sessions.set(id, session);
 
     proc.onData((chunk) => {
@@ -119,6 +124,30 @@ export class PtyHost {
     }
   }
 
+  /** Ids of the terminals still running. */
+  ids() {
+    return [...this.#sessions.keys()];
+  }
+
+  /**
+   * A new window takes over a running terminal: returns its recent output and
+   * restarts flow control, whose acks died with the old window.
+   * @param {number} id
+   * @returns {string | undefined} undefined when the terminal is gone.
+   */
+  attach(id) {
+    const session = this.#sessions.get(id);
+    if (!session) return undefined;
+    clearTimeout(session.timer);
+    this.#flush(id); // what is pending goes out now, and into the tail, before the snapshot
+    session.unacked = 0;
+    if (session.paused) {
+      session.paused = false;
+      session.pty.resume();
+    }
+    return session.tail.join('');
+  }
+
   killAll() {
     for (const id of [...this.#sessions.keys()]) this.kill(id);
   }
@@ -132,6 +161,11 @@ export class PtyHost {
     const data = session.pending.join('');
     session.pending.length = 0;
     session.unacked += data.length;
+    session.tail.push(data);
+    session.tailLength += data.length;
+    while (session.tail.length > 1 && session.tailLength - session.tail[0].length >= TAIL_CHARS) {
+      session.tailLength -= /** @type {string} */ (session.tail.shift()).length;
+    }
     this.#events.data(id, data);
     if (!session.paused && session.unacked > HIGH_WATERMARK) {
       session.paused = true;

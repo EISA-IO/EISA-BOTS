@@ -74,6 +74,7 @@ export class Pane {
   focused = false;
   #cols = 0;
   #rows = 0;
+  #replaying = false;
   /** @type {number | undefined} */
   #fitTimer;
   #resizeObserver = new ResizeObserver(() => this.scheduleFit());
@@ -149,7 +150,9 @@ export class Pane {
     this.term.open(this.body);
     if (webgl) this.#loadWebgl();
 
-    this.term.onData((data) => hooks.input(this, data));
+    this.term.onData((data) => {
+      if (!this.#replaying) hooks.input(this, data);
+    });
     this.term.onTitleChange((title) => {
       this.title = title.trim();
       this.#renderTitle();
@@ -203,6 +206,19 @@ export class Pane {
     this.lastOutput = now;
     if (this.status === 'idle' || this.status === 'starting') this.setStatus('busy');
     this.term.write(data, done);
+  }
+
+  /**
+   * Redraws output the terminal printed before this window existed (after a
+   * renderer crash). That output holds queries such as "what terminal are
+   * you" that xterm answers by itself; replies to old questions must not
+   * reach the program as typed input, so input is muted until it is parsed.
+   * @param {string} data
+   */
+  replay(data) {
+    if (!data) return;
+    this.#replaying = true;
+    this.term.write(data, () => { this.#replaying = false; });
   }
 
   /** @param {number} code */

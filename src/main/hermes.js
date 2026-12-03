@@ -77,10 +77,10 @@ export function hermesInstalled() {
 
 /**
  * @param {string} mode       Key of HERMES_MODES.
- * @param {{ profile?: string, model: string, perm: string }} options
+ * @param {{ profile?: string, model: string, perm: string, resume?: string }} options  resume: chat session id to reopen.
  * @returns {string[]}
  */
-export function hermesArgs(mode, { profile, model, perm }) {
+export function hermesArgs(mode, { profile, model, perm, resume }) {
   if (profile && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
   const base = profile && profile !== 'default' ? ['-p', profile] : [];
   // Bypass mirrors full Hydra: no approval prompts and no hook prompts, either
@@ -88,7 +88,8 @@ export function hermesArgs(mode, { profile, model, perm }) {
   const bypass = perm.startsWith('Bypass') ? ['--yolo', '--accept-hooks'] : [];
   switch (mode) {
     case 'chat':
-      return [...base, '--tui', '--provider', 'openrouter', '--model', model, ...bypass];
+      // After a crash the chat reopens its own session (see workspace.js).
+      return [...base, '--tui', '--provider', 'openrouter', '--model', model, ...bypass, ...(resume ? ['--resume', resume] : [])];
     case 'bot':
       // No --model: a Bot runs on its own profile's model pin.
       return [...base, '--tui', ...bypass, 'chat', '-c', BOT_CHAT, '--create-if-missing'];

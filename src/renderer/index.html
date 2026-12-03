@@ -51,6 +51,13 @@
     <div class="empty" id="empty">
       <h1>Eight bots. One window.</h1>
       <p class="lede">Mix up to eight Claude, Codex and Hermes terminals, tile them however you like, watch them all at once.</p>
+      <div class="restore" id="restore" hidden>
+        <p id="restore-msg"></p>
+        <div class="restore-actions">
+          <button class="btn primary" id="restore-btn" type="button"></button>
+          <button class="btn" id="restore-dismiss" type="button">Not now</button>
+        </div>
+      </div>
       <div class="empty-agents" id="empty-agents"></div>
       <dl class="keys">
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>T</kbd></dt><dd>new terminal (default agent)</dd></div>
@@ -138,6 +145,13 @@
     <form class="palette title-form" id="title-form" autocomplete="off">
       <label for="title-input" id="title-label">Name this terminal</label>
       <input id="title-input" maxlength="40" spellcheck="false" placeholder="Short title, e.g. API refactor">
+      <div class="title-model">
+        <label for="title-folder">Project folder</label>
+        <div class="title-folder-row">
+          <select id="title-folder"></select>
+          <button type="button" id="title-browse">Browse…</button>
+        </div>
+      </div>
       <div class="title-model" id="title-model-row" hidden>
         <label for="title-model">Model</label>
         <select id="title-model"></select>

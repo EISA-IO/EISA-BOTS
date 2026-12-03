@@ -7,7 +7,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
-  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, MEDIA_VENV_BIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
 } from './paths.js';
 import { readHydraSettings } from './settings.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
@@ -29,6 +29,8 @@ import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './herme
  * @property {string} [mode]     Hermes only: key of HERMES_MODES (default "chat").
  * @property {string} [profile]  Hermes only: the bot (profile) to run as.
  * @property {string} [model]    This terminal only: overrides the configured model.
+ * @property {string} [session]  Session id to start (or resume) the conversation under; see workspace.js.
+ * @property {boolean} [resume]  The session already has history: resume it instead of starting it.
  */
 
 /** Current Claude Code models, each verified with `claude -p --model <id>`. */
@@ -63,7 +65,7 @@ const SYSTEM_ROOT = process.env.SystemRoot ?? 'C:\\Windows';
 // The plain-shell agent: PowerShell on Windows, the user's login shell on Mac
 // (zsh is the macOS default since Catalina).
 const SHELL = IS_WIN
-  ? findOnPath('pwsh.exe') ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  ? pwsh7() ?? path.join(SYSTEM_ROOT, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : process.env.SHELL ?? '/bin/zsh';
 
 // Session markers a parent Claude Code (or Electron) leaves in the
@@ -121,6 +123,15 @@ export function baseEnvironment() {
     // LOCALAPPDATA; a short folder keeps its packages under Windows' MAX_PATH.
     CLAUDE_SEO_DATA_DIR: path.join(DATA_DIR, 'claude-seo'),
   });
+  // ghost-editor (AI reel editor skill) finds its media Python and the
+  // openai-whisper CLI through these; PYTHONUTF8 keeps its transcripts and
+  // doctor.sh from failing on the cp1252 console.
+  const mediaPython = path.join(MEDIA_VENV_BIN, IS_WIN ? 'python.exe' : 'python');
+  if (existsSync(mediaPython)) {
+    env.MEDIA_PY ??= mediaPython;
+    env.WHISPER ??= path.join(MEDIA_VENV_BIN, IS_WIN ? 'whisper.exe' : 'whisper');
+    env.PYTHONUTF8 ??= '1';
+  }
   // From Git Bash a bare `python` can resolve to any interpreter on PATH
   // (LibreOffice's, on this machine), so give claude-seo the bundled 3.11.
   const hydraPython = path.join(RUNTIME_DIR, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe');
@@ -167,6 +178,7 @@ export async function launchSpec(request, folder, options) {
       const effort = settings.get('claudeEffort');
       if (effort) args.push('--effort', effort.toLowerCase());
       args.push(...claudePermissionArgs(perm));
+      if (request.session) args.push(request.resume ? '--resume' : '--session-id', request.session);
       if (options.headroomUrl) env.ANTHROPIC_BASE_URL = options.headroomUrl;
       return { file: CLAUDE_EXE, args, env };
     }
@@ -185,12 +197,14 @@ export async function launchSpec(request, folder, options) {
       const effort = settings.get('codexEffort');
       if (effort) args.push('-c', `model_reasoning_effort="${effort.toLowerCase()}"`);
       args.push(...codexPermissionArgs(perm));
+      // `codex resume <id>` takes the same options as a fresh start.
+      if (request.session && request.resume) args.unshift('resume', request.session);
       return { file: CODEX_EXE, args, env };
     }
     case 'hermes': {
       const mode = request.mode ?? 'chat';
       if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
-      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: request.model ?? options.hermesModel, perm }), env);
+      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: request.model ?? options.hermesModel, perm, resume: request.resume ? request.session : undefined }), env);
     }
     case 'pwsh':
       return { file: SHELL, args: IS_WIN ? ['-NoLogo'] : ['-l'], env };
@@ -225,10 +239,10 @@ function codexPermissionArgs(perm) {
   return ['--sandbox', 'workspace-write', '--ask-for-approval', 'on-request'];
 }
 
-/** @param {string} exe */
-function findOnPath(exe) {
-  for (const dir of (process.env.PATH ?? '').split(path.delimiter)) {
-    if (dir && existsSync(path.join(dir, exe))) return path.join(dir, exe);
-  }
-  return undefined;
+/** PowerShell 7 if installed, else undefined. @returns {string | undefined} */
+function pwsh7() {
+  // Its installer's folder only: a PATH search as administrator would also
+  // look in user-writable folders such as %LOCALAPPDATA%\Microsoft\WindowsApps.
+  const programFiles = process.env.ProgramW6432 ?? process.env.ProgramFiles ?? 'C:\\Program Files';
+  return ['7', '7-preview'].map((v) => path.join(programFiles, 'PowerShell', v, 'pwsh.exe')).find((exe) => existsSync(exe));
 }

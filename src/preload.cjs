@@ -13,6 +13,7 @@ const bridge = {
   setHeadroom: (on) => ipcRenderer.invoke('tools:headroom', on),
   pickFolder: () => ipcRenderer.invoke('folder:pick'),
   setFolder: (folder) => ipcRenderer.invoke('folder:set', folder),
+  browseFolder: (from) => ipcRenderer.invoke('folder:browse', from),
   setDefaultAgent: (agent) => ipcRenderer.invoke('agent:default', agent),
   memory: () => ipcRenderer.invoke('app:memory'),
   hermesStatus: () => ipcRenderer.invoke('hermes:status'),
@@ -25,7 +26,9 @@ const bridge = {
   writeClipboard: (text) => ipcRenderer.invoke('clipboard:write', text),
   pathForFile: (file) => webUtils.getPathForFile(file),
 
+  saveWorkspace: (workspace) => ipcRenderer.invoke('workspace:save', workspace),
   spawn: (request) => ipcRenderer.invoke('pty:spawn', request),
+  attach: (id) => ipcRenderer.invoke('pty:attach', id),
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   ack: (id, bytes) => ipcRenderer.send('pty:ack', id, bytes),

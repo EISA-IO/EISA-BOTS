@@ -58,6 +58,67 @@ settings in `data\settings.txt` apply unchanged.
 
 Panes glow red when an agent finishes work while you look elsewhere.
 
+## Administrator
+
+On Windows the packaged app always runs as administrator: started without
+admin rights it relaunches itself through UAC (declining closes it). `npm
+start` is left alone. Hermes Agent will not start its gateway from an
+administrator process, so before a Hermes chat or bot opens, Eisa Bots starts
+the gateway non-elevated (through `explorer.exe`, hidden, `--idle-exit`); the
+elevated Hermes windows use it normally. Windows blocks drag-and-drop from a
+normal Explorer window into an administrator window, so dropping files onto a
+terminal to paste their paths does not work; paste paths with `Ctrl+V`.
+
+Because of that, the elevated app hardens what crosses into it: no command-line
+switch is forwarded through the UAC relaunch (so `--remote-debugging-port` or
+`--inspect` cannot ride along), `HYDRA_ROOT` is ignored by the packaged app,
+PowerShell 7 is taken from `Program Files` only, links open in the normal
+(non-admin) browser, IPC is accepted only from the app's own page, and
+Claude is pointed at the Headroom proxy only when the program listening on its
+port lives inside the Hydra folder. Agents still run with the app's admin
+rights, and the folder should only be writable by you: on a shared PC, run
+`icacls <hydra-folder>` and remove write access for other accounts.
+
+## Moving to another PC or drive
+
+Copy the whole Hydra folder (`Eisa-Bots/`, `runtime/`, `data/`,
+`secrets.json`) anywhere, to any drive or PC, and start `Eisa-Bots.cmd` or
+`Eisa Bots.lnk`. Nothing is installed on the PC: the Claude, Codex and Hermes
+logins, the skills, the venvs and the VC++ runtime (next to each bundled
+Python, `scripts/vc-runtime.mjs`) all travel inside the folder.
+
+On the first start from a new place, `src/main/relocate.js` rewrites the old
+location everywhere tools wrote it by absolute path: venv `pyvenv.cfg` files,
+Hermes' install (and its folder name, which Hermes derives from the checkout
+path), Claude's folder trust, Codex's config, the hook wrappers in
+`data/bin`, the saved working folder and terminals, and the root shortcut.
+Stale Hermes gateway records from the old place are removed. The last
+location is kept in `data/eisa-bots-root.txt`; the move is noted in
+`data/logs/eisa-bots.log`. Saved folders that do not exist on the new PC are
+dropped, and new terminals fall back to the Hydra folder.
+
+## Crash and power-cut recovery
+
+Every terminal runs under a session id Eisa Bots can resume (Claude:
+`--session-id`/`--resume`; Codex: `codex resume <id>`, matched from its
+rollout file; Hermes chat: `--resume <id>`, matched from its `state.db`).
+The open terminals (agent, model, folder, title, session, layout) are written
+to `data\eisa-bots-workspace.json` on every change, with fsync and an atomic
+rename.
+
+| What happened | What you get |
+|---|---|
+| Power cut, crash, app killed | Next start says it did not shut down normally; **Restore N terminals** reopens each one in its folder and layout and resumes its conversation |
+| Normal quit | The start screen offers **Restore last session** (also in `Ctrl+Shift+P`) |
+| The window itself crashed | It reloads by itself and reconnects to the terminals, which kept running, redrawing their recent output |
+| A pane's agent exited | `Enter` in that pane restarts it in the same conversation |
+
+The conversations themselves were always on disk in each agent's own store;
+what used to be lost was which terminals were open and which session each was
+in. A session that never got a message starts fresh. Evidence of crashes goes
+to `data\logs\eisa-bots.log` and minidumps to `data\eisa-bots-profile\crashes\`
+(never uploaded).
+
 ## Tools
 
 Type `/eisa-toolbox` in any Claude terminal for the full guide: what every
@@ -69,6 +130,7 @@ built-in tool does, its options, and how to start it. In short:
 | Impeccable: refine or review an existing UI | `/impeccable init` once per project, then `/impeccable critique <target>` (24 commands) |
 | Impeccable CLI: AI-slop scan, no agent needed | `impeccable detect <dir, file or url>` |
 | Video editor (HyperFrames, FFmpeg, Whisper, yt-dlp, Remotion) | `/eisa-video-editor` |
+| ghost-editor: raw talking-head clip to a finished vertical reel | `/ghost-editor` |
 | Claude-BugHunter: authorized bug bounty / pentest | `/scope <target>`, `/recon`, `/hunt`; `cbh` CLI |
 | claude-seo: full SEO audit, schema, AI search | `/seo audit <url>`, `/seo page <url>`, `/seo` lists all |
 | App store pre-submission audit | `/app-store-compliance:app-store-audit <path>` |

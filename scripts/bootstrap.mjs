@@ -29,7 +29,7 @@ const TMP = path.join(os.tmpdir(), 'eisa-bots-bootstrap');
 // and wrote into another Hydra install. Pin it before loading app modules,
 // and refuse to continue if they disagree.
 process.env.HYDRA_ROOT = HYDRA_ROOT;
-const { HYDRA_ROOT: appRoot } = await import('../src/main/paths.js');
+const { HYDRA_ROOT: appRoot, MEDIA_VENV, MEDIA_VENV_BIN } = await import('../src/main/paths.js');
 if (path.resolve(appRoot) !== HYDRA_ROOT) throw new Error(`App modules resolved ${appRoot}, not ${HYDRA_ROOT}`);
 const { baseEnvironment } = await import('../src/main/agents.js');
 const { hermesEnvironment, hermesLaunch } = await import('../src/main/hermes.js');
@@ -53,6 +53,7 @@ const RTK_VERSION = '1.3.0';
 const UV_VERSION = '0.11.14';
 const HEADROOM = 'headroom-ai[all]==0.45.0';
 const HERMES_COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141'; // NousResearch/hermes-agent v0.23.6
+const GHOST_EDITOR_COMMIT = '68584c7f4eb73690bb9f5b63c4039149222f16fc'; // kurbaitaev/ghost-editor
 
 if (!IS_WIN && !IS_MAC) {
   console.error(`Unsupported platform: ${PLATFORM}. Eisa Bots targets Windows and macOS only.`);
@@ -122,7 +123,7 @@ function npmPack(/** @type {string} */ spec) {
 }
 
 // ---------------------------------------------------------------------------
-log('1/11 npm install (Eisa Bots app dependencies)');
+log('1/12 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
 // Electron 45 ships no install script; its binary (node_modules/electron/dist,
 // which `npm start` and both package scripts use) comes from its own
@@ -138,7 +139,7 @@ if (IS_MAC) {
 }
 
 // ---------------------------------------------------------------------------
-log('2/11 Claude Code and Codex native binaries');
+log('2/12 Claude Code and Codex native binaries');
 {
   const claudeDir = path.join(RUNTIME, 'agents', 'claude');
   mkdirSync(claudeDir, { recursive: true });
@@ -174,7 +175,7 @@ log('2/11 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/11 FFmpeg, yt-dlp and a portable Python');
+log('3/12 FFmpeg, yt-dlp and a portable Python');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -221,7 +222,7 @@ log('3/11 FFmpeg, yt-dlp and a portable Python');
 }
 
 // ---------------------------------------------------------------------------
-log('4/11 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+log('4/12 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
 {
   const videoEditor = path.join(RUNTIME, 'video-editor');
   mkdirSync(videoEditor, { recursive: true });
@@ -284,7 +285,7 @@ log('4/11 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
 }
 
 // ---------------------------------------------------------------------------
-log('5/11 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+log('5/12 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
 {
   const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
   mkdirSync(remotionProject, { recursive: true });
@@ -315,7 +316,7 @@ log('5/11 Remotion (npm-installed reference project for HyperFrames\' Remotion b
 }
 
 // ---------------------------------------------------------------------------
-log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
+log('6/12 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   // The environment an Eisa terminal gets (HOME, CLAUDE_CONFIG_DIR, CLAUDE_SEO_*,
@@ -381,7 +382,7 @@ log('6/11 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunte
 }
 
 // ---------------------------------------------------------------------------
-log('7/11 Eisa Bots\' own skills and command shims');
+log('7/12 Eisa Bots\' own skills and command shims');
 {
   const bundled = path.join(LITE, 'bundled');
   cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
@@ -408,7 +409,7 @@ log('7/11 Eisa Bots\' own skills and command shims');
 }
 
 // ---------------------------------------------------------------------------
-log('8/11 Hallmark design skill (Nutlope/hallmark, pinned commit)');
+log('8/12 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 {
   const src = path.join(TMP, 'hallmark');
   run('git', ['init', '-q', src]);
@@ -423,7 +424,7 @@ log('8/11 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 }
 
 // ---------------------------------------------------------------------------
-log('9/11 Impeccable design skill + engine, and the browser driver for Hallmark');
+log('9/12 Impeccable design skill + engine, and the browser driver for Hallmark');
 {
   const designTools = path.join(RUNTIME, 'design-tools');
   mkdirSync(designTools, { recursive: true });
@@ -463,7 +464,7 @@ async function fetchBinaries(url, names) {
 }
 
 // ---------------------------------------------------------------------------
-log('10/11 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
+log('10/12 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 {
   // HOME, CLAUDE_CONFIG_DIR and UV_* exactly as Eisa terminals set them.
   const env = baseEnvironment();
@@ -500,7 +501,7 @@ log('10/11 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 }
 
 // ---------------------------------------------------------------------------
-log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
+log('11/12 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
 {
   const hermesDir = path.join(RUNTIME, 'hermes-agent');
   if (!existsSync(path.join(hermesDir, 'hermes_cli', '_launchers.py'))) {
@@ -526,6 +527,52 @@ log('11/11 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
   // Prove it starts the way Eisa starts it.
   const spec = await hermesLaunch(['--version'], baseEnvironment());
   run(spec.file, spec.args, { env: spec.env, timeout: 120_000 });
+}
+
+// ---------------------------------------------------------------------------
+log('12/12 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and its media venv');
+{
+  // Lives in data/.claude/skills like every other Claude skill; Eisa terminals
+  // see it as /ghost-editor.
+  const skill = path.join(DATA, '.claude', 'skills', 'ghost-editor');
+  const head = existsSync(path.join(skill, '.git'))
+    ? execFileSync('git', ['-C', skill, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() : '';
+  if (head !== GHOST_EDITOR_COMMIT) {
+    run('git', ['init', '-q', skill]);
+    run('git', ['-C', skill, 'fetch', '-q', '--depth', '1', 'https://github.com/kurbaitaev/ghost-editor.git', GHOST_EDITOR_COMMIT]);
+    run('git', ['-C', skill, '-c', 'core.longpaths=true', 'checkout', '-q', 'FETCH_HEAD']);
+  }
+  // Its scripts run as `python3 scripts/x.py` and import numpy/cv2 directly,
+  // so the media stack goes into a venv that paths.js puts first on PATH
+  // (MEDIA_VENV_BIN) and agents.js exports as MEDIA_PY/WHISPER. Built on the
+  // bundled 3.11 with --system-site-packages, like the venv the skill expects.
+  const env = baseEnvironment();
+  const exe = IS_WIN ? '.exe' : '';
+  const venvPython = path.join(MEDIA_VENV_BIN, `python${exe}`);
+  if (!existsSync(path.join(MEDIA_VENV_BIN, `whisper${exe}`))) {
+    const basePython = IS_WIN
+      ? path.join(RUNTIME, 'hermes', 'python', 'cpython-3.11-windows-x86_64-none', 'python.exe')
+      : '3.11';
+    const uv = path.join(DATA, 'bin', `uv${exe}`);
+    // --relocatable: launchers such as whisper.exe find python.exe next to
+    // them instead of by absolute path; relocate.js fixes pyvenv.cfg after a move.
+    run(uv, ['venv', '--relocatable', '--python', basePython, '--system-site-packages', MEDIA_VENV], { env });
+    run(uv, ['pip', 'install', '--python', venvPython, '-r', path.join(skill, 'scripts', 'venvs', 'media.txt')], { env });
+  }
+  // A Windows venv has no python3; the skill calls python3 everywhere.
+  const python3 = path.join(MEDIA_VENV_BIN, `python3${exe}`);
+  if (IS_WIN && !existsSync(python3)) cpSync(venvPython, python3);
+  // Sound effects, music and animated emoji (~60 MB, free licences).
+  run(venvPython, [path.join(skill, 'scripts', 'library_restore.py')], { env, cwd: skill });
+}
+
+// ---------------------------------------------------------------------------
+// Windows: the VC++ runtime next to each bundled Python (scripts/vc-runtime.mjs),
+// so the folder also runs on a PC without the VC++ Redistributable.
+if (IS_WIN) {
+  const { bundleVcRuntime } = await import('./vc-runtime.mjs');
+  const vc = bundleVcRuntime(HYDRA_ROOT);
+  console.log(`  VC++ runtime: ${vc.copied} DLLs bundled${vc.missing.length ? `; this PC lacks ${vc.missing.join(', ')}: install https://aka.ms/vs/17/release/vc_redist.x64.exe once and run "node scripts/vc-runtime.mjs"` : ''}`);
 }
 
 log('Done. Anything that needs manual action (such as whisper.cpp\'s Xcode/cmake prerequisites on a Mac) is noted above.');

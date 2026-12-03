@@ -3,11 +3,14 @@
 // One window, one renderer, up to eight pseudo-terminals. The renderer is
 // sandboxed and talks to this process only through the preload bridge.
 
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
+import { execFile } from 'node:child_process';
+import { app, BrowserWindow, clipboard, crashReporter, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
 import path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { APP_DIR, CLAUDE_DIR, DATA_DIR } from './paths.js';
+import { APP_DIR, CLAUDE_DIR, DATA_DIR, IS_WIN } from './paths.js';
+import { repairMovedFolder } from './relocate.js';
+import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGatewayDetached, takeGatewayRequest } from './elevation.js';
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey } from './hermes.js';
@@ -15,6 +18,10 @@ import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
 import { listSkills } from './skills.js';
 import { ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } from './tools.js';
+import { describe, log } from './crashlog.js';
+import {
+  beginRun, endRun, findCodexSession, findHermesSession, newSession, sanitize, sessionExists, validSession, writeWorkspace,
+} from './workspace.js';
 
 const ORIGIN = 'app://eisa';
 const BACKGROUND = '#0b0d10';
@@ -26,13 +33,55 @@ const MODEL_ID = /^(?!-)[\w.:/~@-]{1,160}$/;
 // portable folder instead of %APPDATA%, like the rest of Hydra's state.
 app.setPath('userData', path.join(DATA_DIR, 'eisa-bots-profile'));
 app.setPath('crashDumps', path.join(DATA_DIR, 'eisa-bots-profile', 'crashes'));
+// Native crashes (main, renderer, GPU) leave a minidump in that folder. Never uploaded.
+crashReporter.start({ uploadToServer: false });
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true } }]);
 
-if (!app.requestSingleInstanceLock()) app.quit();
+// A JavaScript error in the main process must not take eight agent sessions
+// down with it, and must leave a trace.
+process.on('uncaughtException', (error) => log(`main: uncaught ${describe(error)}`));
+process.on('unhandledRejection', (reason) => log(`main: unhandled rejection ${describe(reason)}`));
+
+// Started by an elevated Eisa Bots through explorer.exe (so non-elevated)
+// only to launch the Hermes gateway: do that and exit, no window, no lock.
+const gatewayHelper = takeGatewayRequest();
+if (gatewayHelper) {
+  app.setPath('userData', path.join(DATA_DIR, 'eisa-bots-helper-profile'));
+  void startGatewayDetached()
+    .catch((error) => log(`hermes gateway: helper failed ${describe(error)}`))
+    .finally(() => app.exit(0));
+}
+
+// The packaged app always runs as administrator on Windows: relaunch through
+// UAC when started without it. The flag stops a loop if elevation is not
+// detected after the relaunch. Development runs (`npm start`) are left alone.
+const elevated = isElevated();
+const relaunching = !gatewayHelper && IS_WIN && app.isPackaged && !elevated && !process.argv.includes(ELEVATED_FLAG);
+if (relaunching) {
+  // Nothing from the unelevated command line is forwarded: a switch such as
+  // --remote-debugging-port or --inspect would hand the admin process to
+  // whoever started this one. Eisa Bots takes no arguments of its own.
+  if (relaunchElevated([])) {
+    app.exit(0);
+  } else {
+    void app.whenReady().then(() => {
+      dialog.showErrorBox('Eisa Bots', 'Eisa Bots runs as administrator, and Windows did not allow it (the prompt was declined or failed). It will close now; open it again and choose Yes.');
+      app.exit(1);
+    });
+  }
+}
+
+const primary = !gatewayHelper && !relaunching && app.requestSingleInstanceLock();
+if (!primary && !gatewayHelper && !relaunching) app.quit();
 
 /** @type {BrowserWindow | undefined} */
 let win;
 let quitting = false;
+// Before the saved state is read or anything is spawned: a folder moved to
+// another drive or PC still has the old location written into its venvs,
+// Hermes' install and the saved folders.
+const moved = primary ? repairMovedFolder() : undefined;
+if (moved) log(`folder moved from ${moved.from}: rewrote ${moved.files} files`);
 let state = readLiteState();
 
 // Lean mode (default) runs without the GPU process: 70-115 MB less RAM, and
@@ -40,10 +89,36 @@ let state = readLiteState();
 // GPU mode trades that memory for WebGL rendering of very heavy output.
 if (state.renderer !== 'gpu') app.disableHardwareAcceleration();
 
+/** @param {string} channel @param {...unknown} args */
+function send(channel, ...args) {
+  // The window can be mid-teardown, or its renderer gone, while a terminal
+  // still prints; sending then would throw "Object has been destroyed".
+  if (win && !win.isDestroyed() && !win.webContents.isDestroyed()) win.webContents.send(channel, ...args);
+}
+
+/**
+ * What each running terminal was started as, so a reloaded window can take
+ * it over and the workspace file can name its session.
+ * @type {Map<number, { request: import('./workspace.js').SavedLaunch, folder: string, startedAt: number, headroom: boolean }>}
+ */
+const ptyMeta = new Map();
+
 const host = new PtyHost({
-  data: (id, data) => win?.webContents.send('pty:data', id, data),
-  exit: (id, code) => win?.webContents.send('pty:exit', id, code),
+  data: (id, data) => send('pty:data', id, data),
+  exit: (id, code) => {
+    ptyMeta.delete(id);
+    send('pty:exit', id, code);
+  },
 });
+
+/**
+ * The previous run, read once at startup: did it end without quitting, and
+ * what was open.
+ * @type {{ unclean: boolean, last: import('./workspace.js').Workspace | undefined }}
+ */
+let previousRun = { unclean: false, last: undefined };
+/** @type {import('./workspace.js').Workspace | undefined} The workspace as last saved by this run's window. */
+let currentWorkspace;
 
 // Files the renderer may load: its own folder and the xterm packages.
 const SERVED_ROOTS = [
@@ -89,7 +164,7 @@ function createWindow() {
   });
   win.once('ready-to-show', () => win?.show());
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    if (/^https?:\/\//.test(url)) openLink(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -101,6 +176,31 @@ function createWindow() {
     void confirmClose();
   });
   win.on('closed', () => { win = undefined; });
+  // A renderer crash or out-of-memory kill used to leave a dead window while
+  // the agents kept running unseen. Reload: the new page takes the running
+  // terminals back over (pty:attach). Three losses in a minute means it would
+  // only crash again, so stop there and say so.
+  /** @type {number[]} */
+  const losses = [];
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log(`renderer gone: ${details.reason} (exit code ${details.exitCode}), ${host.count} terminals running`);
+    if (details.reason === 'clean-exit' || quitting || !win || win.isDestroyed()) return;
+    const now = Date.now();
+    losses.push(now);
+    while (losses.length && now - losses[0] > 60_000) losses.shift();
+    if (losses.length <= 3) {
+      win.webContents.reload();
+      return;
+    }
+    void dialog.showMessageBox(win, {
+      type: 'error',
+      title: 'Eisa Bots',
+      message: 'The window keeps crashing.',
+      detail: `Your ${host.count} terminals are still running and their sessions are saved. Quit and reopen Eisa Bots to restore them. Details: data\\logs\\eisa-bots.log`,
+    });
+  });
+  win.webContents.on('unresponsive', () => log('renderer unresponsive'));
+  win.webContents.on('responsive', () => log('renderer responsive again'));
   void win.loadURL(`${ORIGIN}/index.html`);
   if (process.env.EISA_BOTS_DEVTOOLS === '1') win.webContents.openDevTools({ mode: 'detach' });
 }
@@ -122,7 +222,7 @@ async function confirmClose() {
       ? `${running} terminal${running === 1 ? ' is' : 's are'} still running. Quit Eisa Bots?`
       : 'Quit Eisa Bots?',
     detail: running
-      ? 'Quitting ends every agent session, bot chat and gateway in this window. Unsaved work in them is lost.'
+      ? 'Quitting ends every agent process, bot chat and gateway in this window. Their Claude, Codex and Hermes conversations are saved: "Restore last session" on the start screen resumes them.'
       : 'No terminals are running.',
   }).finally(() => { confirming = false; });
   if (response === 0 && win) {
@@ -144,7 +244,7 @@ function rememberFolder(folder) {
  */
 function handle(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
-    if (!event.senderFrame?.url.startsWith(ORIGIN)) throw new Error('Blocked IPC from foreign frame');
+    if (!fromApp(event.senderFrame?.url)) throw new Error('Blocked IPC from foreign frame');
     return handler(...args);
   });
 }
@@ -155,8 +255,41 @@ function handle(channel, handler) {
  */
 function on(channel, listener) {
   ipcMain.on(channel, (event, ...args) => {
-    if (event.senderFrame?.url.startsWith(ORIGIN)) listener(...args);
+    if (fromApp(event.senderFrame?.url)) listener(...args);
   });
+}
+
+/**
+ * The page's own origin exactly (a prefix test would also accept app://eisa.evil).
+ * @param {string | undefined} url
+ */
+function fromApp(url) {
+  try {
+    // Node gives custom schemes a "null" origin, so compare scheme and host.
+    const page = new URL(String(url));
+    const own = new URL(ORIGIN);
+    return page.protocol === own.protocol && page.host === own.host;
+  } catch {
+    return false;
+  }
+}
+
+/** ConPTY sizes from the renderer, kept to what a screen can show. @param {unknown} n */
+const clampCols = (n) => Math.min(1000, Math.max(2, Number(n) | 0));
+/** @param {unknown} n */
+const clampRows = (n) => Math.min(500, Math.max(1, Number(n) | 0));
+
+/**
+ * Opens a web link. Elevated, it goes through explorer.exe so the browser
+ * starts with the user's normal rights, not the admin token.
+ * @param {string} url
+ */
+function openLink(url) {
+  if (IS_WIN && elevated) {
+    execFile(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'explorer.exe'), [url], { windowsHide: true }, () => {});
+  } else {
+    void shell.openExternal(url);
+  }
 }
 
 function registerIpc() {
@@ -166,7 +299,45 @@ function registerIpc() {
     hermes: await hermesStatus(),
     state,
     maxTerminals: MAX_TERMINALS,
+    // Terminals still running from before a window reload, with the layout
+    // this run last saved, so the page can take them back over.
+    live: host.ids().flatMap((id) => {
+      const meta = ptyMeta.get(id);
+      return meta ? [{ id, launch: meta.request, headroom: meta.headroom }] : [];
+    }),
+    workspace: currentWorkspace,
+    previous: previousRun,
   }));
+  handle('workspace:save', (/** @type {unknown} */ raw) => {
+    const workspace = sanitize(raw);
+    if (!workspace) return {};
+    workspace.pid = process.pid;
+    // Codex and Hermes pick their own session ids; find them for terminals
+    // that lack one.
+    /** @type {Record<number, string>} */
+    const found = {};
+    const claimed = new Set(workspace.panes.flatMap((p) => (p.launch.session ? [p.launch.session] : [])));
+    for (const pane of workspace.panes) {
+      const meta = pane.ptyId === undefined ? undefined : ptyMeta.get(pane.ptyId);
+      if (!meta || pane.launch.session || !selfNamed(meta.request)) continue;
+      const id = meta.request.session ?? (meta.request.agent === 'codex'
+        ? findCodexSession(meta.folder, meta.startedAt, claimed)
+        : findHermesSession(meta.folder, meta.startedAt, claimed, meta.request.profile));
+      if (!id) continue;
+      claimed.add(id);
+      pane.launch.session = id;
+      meta.request.session = id;
+      found[pane.id] = id;
+    }
+    currentWorkspace = workspace;
+    try {
+      writeWorkspace(workspace);
+    } catch (error) {
+      log(`workspace: save failed ${describe(error)}`);
+    }
+    return found;
+  });
+  handle('pty:attach', (/** @type {number} */ id) => host.attach(id | 0) ?? null);
   handle('app:renderer', (/** @type {'lean' | 'gpu'} */ renderer) => {
     state = { ...state, renderer: renderer === 'gpu' ? 'gpu' : 'lean' };
     writeLiteState(state);
@@ -190,6 +361,14 @@ function registerIpc() {
     const result = await dialog.showOpenDialog(win, { defaultPath: state.folder, properties: ['openDirectory'] });
     if (!result.canceled && result.filePaths[0]) rememberFolder(result.filePaths[0]);
     return state;
+  });
+  // The new-terminal dialog's "Browse…": only returns the choice; the folder
+  // becomes the working folder when that terminal actually opens (folder:set).
+  handle('folder:browse', async (/** @type {string} */ from) => {
+    if (!win) return undefined;
+    const defaultPath = typeof from === 'string' && existsSync(from) ? from : state.folder;
+    const result = await dialog.showOpenDialog(win, { defaultPath, properties: ['openDirectory'] });
+    return result.canceled ? undefined : result.filePaths[0];
   });
   handle('folder:set', (/** @type {string} */ folder) => {
     if (typeof folder === 'string' && existsSync(folder) && statSync(folder).isDirectory()) rememberFolder(folder);
@@ -224,22 +403,42 @@ function registerIpc() {
     return hermesStatus();
   });
 
-  handle('pty:spawn', async (/** @type {import('./agents.js').SpawnRequest & { cols: number, rows: number }} */ request) => {
-    const folder = state.folder;
-    if (!existsSync(folder)) throw new Error(`Working folder no longer exists: ${folder}. Pick another one.`);
+  handle('pty:spawn', async (/** @type {import('./agents.js').SpawnRequest & { folder?: string, cols: number, rows: number }} */ request) => {
+    // A restored or restarted terminal goes back to its own folder; a new one
+    // opens in the working folder.
+    const folder = request.folder === undefined ? state.folder : String(request.folder);
+    if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error(`Folder no longer exists: ${folder}. Pick another one.`);
     const model = request.model === undefined ? undefined : String(request.model);
     if (model !== undefined && !MODEL_ID.test(model)) throw new Error('Not a model id.');
-    const headroomUrl = request.agent === 'claude' ? await ensureHeadroom() : undefined;
+    const agent = String(request.agent);
+    const mode = request.mode === undefined ? undefined : String(request.mode);
+    // Hermes has a resumable conversation only in chat mode.
+    const resumable = agent === 'claude' || selfNamed({ agent, mode });
+    const profile = request.profile === undefined ? undefined : String(request.profile);
+    let sessionId = request.session === undefined || !resumable ? undefined : String(request.session);
+    if (sessionId !== undefined && !validSession(agent, sessionId)) throw new Error('Not a session id.');
+    const resume = sessionId !== undefined && sessionExists(agent, sessionId, profile);
+    // A Codex or Hermes session that is gone (or never got a message) starts
+    // fresh, and the agent names a new one.
+    if (agent !== 'claude' && !resume) sessionId = undefined;
+    sessionId ??= newSession(agent);
+    // As administrator, Hermes cannot start its own gateway (see elevation.js).
+    if (elevated && agent === 'hermes' && ['chat', 'bot'].includes(mode ?? 'chat')) await ensureUserGateway();
+    const headroomUrl = agent === 'claude' ? await ensureHeadroom() : undefined;
     const spec = await launchSpec(
-      { agent: request.agent, mode: request.mode, profile: request.profile, model },
+      { agent, mode, profile, model, session: sessionId, resume },
       folder,
       { headroomUrl, hermesModel: state.hermesModel },
     );
-    const id = host.spawn(spec, folder, request.cols | 0, request.rows | 0);
-    return { id, folder, headroom: Boolean(headroomUrl) };
+    const id = host.spawn(spec, folder, clampCols(request.cols), clampRows(request.rows));
+    /** @type {import('./workspace.js').SavedLaunch} */
+    const saved = { agent, ...(mode ? { mode } : {}), ...(profile ? { profile } : {}),
+      ...(model ? { model } : {}), ...(sessionId ? { session: sessionId } : {}), folder };
+    ptyMeta.set(id, { request: saved, folder, startedAt: Date.now(), headroom: Boolean(headroomUrl) });
+    return { id, folder, headroom: Boolean(headroomUrl), session: sessionId, resumed: resume };
   });
   on('pty:write', (id, data) => typeof data === 'string' && host.write(id, data));
-  on('pty:resize', (id, cols, rows) => host.resize(id, cols | 0, rows | 0));
+  on('pty:resize', (id, cols, rows) => host.resize(id, clampCols(cols), clampRows(rows)));
   on('pty:ack', (id, bytes) => host.ack(id, bytes | 0));
   on('pty:kill', (id) => host.kill(id));
 
@@ -254,6 +453,14 @@ function registerIpc() {
   });
 }
 
+/**
+ * Agents that choose their own session id, found after the start (workspace.js).
+ * @param {{ agent: string, mode?: string }} launch
+ */
+function selfNamed(launch) {
+  return launch.agent === 'codex' || (launch.agent === 'hermes' && (launch.mode ?? 'chat') === 'chat');
+}
+
 /** What the Hermes panel shows: the key's presence (never the key) and the bots. */
 async function hermesStatus() {
   return { key: await openRouterKeyStatus(), bots: listBots() };
@@ -266,6 +473,12 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
+  if (!primary) return;
+  previousRun = beginRun();
+  log(`start ${app.getVersion()} pid ${process.pid}${elevated ? " as administrator" : ""}${previousRun.unclean ? ' after an unclean exit' : ''}, ${previousRun.last?.panes.length ?? 0} terminals restorable`);
+  app.on('child-process-gone', (_event, details) => {
+    if (details.reason !== 'clean-exit') log(`child process gone: ${details.type} ${details.reason} (exit code ${details.exitCode})`);
+  });
   // No menu bar on Windows. A Mac needs the app and Edit menus: without them
   // Cmd+C / Cmd+V / Cmd+Q do nothing, in the terminals and in every text box.
   Menu.setApplicationMenu(process.platform === 'darwin'
@@ -296,5 +509,9 @@ app.on('before-quit', (event) => {
   quitting = true;
   host.killAll();
   stopHeadroom();
+  if (primary) {
+    endRun();
+    log('quit');
+  }
 });
 app.on('window-all-closed', () => app.quit());

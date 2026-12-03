@@ -17,6 +17,8 @@ import { Palette, escapeHtml } from './palette.js';
 /** @typedef {import('./bridge.js').HermesStatus} HermesStatus */
 /** @typedef {import('./bridge.js').OpenRouterModel} OpenRouterModel */
 /** @typedef {import('./bridge.js').SpawnRequest} SpawnRequest */
+/** @typedef {import('./bridge.js').Workspace} Workspace */
+/** @typedef {import('./bridge.js').InitPayload} InitPayload */
 /** @typedef {import('./layout.js').Node} LayoutNode */
 /** @typedef {import('./layout.js').Gutter} Gutter */
 /** @typedef {import('./layout.js').Preset} Preset */
@@ -66,6 +68,10 @@ const ui = {
   hermesKeyFile: byId('hermes-key-file'),
   botList: byId('bot-list'),
   botForm: /** @type {HTMLFormElement} */ (byId('bot-form')),
+  restore: byId('restore'),
+  restoreMsg: byId('restore-msg'),
+  restoreBtn: byId('restore-btn'),
+  restoreDismiss: byId('restore-dismiss'),
 };
 
 /** Pane captions for the Hermes modes main/hermes.js knows. */
@@ -94,6 +100,12 @@ const app = {
   custom: false,
   broadcast: false,
   nextPaneId: 1,
+  /** @type {Workspace | undefined} What the last run had open, until restored. */
+  restorable: undefined,
+  /** The last run ended without quitting (crash, power cut). */
+  restoreUnclean: false,
+  /** Set once startup has rebuilt any panes; saving before that would record an empty window. */
+  ready: false,
 };
 
 /** @type {HTMLElement[]} */
@@ -145,6 +157,20 @@ async function start() {
   void refreshSavings();
   window.setInterval(refreshSavings, 60_000);
 
+  // A reload with terminals still running is this same run (the page crashed
+  // and came back): offering the last run again would start second copies of
+  // sessions that are already open.
+  app.restorable = payload.live.length === 0 && payload.previous.last?.panes.length ? payload.previous.last : undefined;
+  app.restoreUnclean = payload.previous.unclean;
+  // Terminals still running means this page is a reload after the old one
+  // crashed: take them back over instead of offering a restore.
+  if (payload.live.length > 0) await reattach(payload.live, payload.workspace);
+  renderRestore();
+  app.ready = true;
+  void saveWorkspace();
+  // Also picks up Codex and Hermes session ids, found after they start.
+  window.setInterval(() => void saveWorkspace(true), 15_000);
+
   app.skills = await hydra.skills();
   ui.skillsCount.textContent = String(app.skills.length);
   renderSkills();
@@ -168,16 +194,21 @@ async function spawn(agentId, where, hermes = {}) {
   }
   const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) } : available;
   const choice = await askLaunch(agent, hermes);
-  if (choice === null) return;
+  if (choice === null) {
+    if (app.focused !== undefined) focusPane(app.focused);
+    return false;
+  }
   // The dialog is a pause; another spawn may have filled the last slot meanwhile.
   if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
 
-  const id = app.nextPaneId++;
-  const pane = new Pane(id, agent, paneHooks, app.state.renderer === 'gpu');
-  pane.launch = { agent: agentId, ...hermes, ...(choice.model ? { model: choice.model } : {}) };
-  pane.customTitle = choice.title;
-  app.panes.set(id, pane);
-  ui.stage.append(pane.el);
+  // The folder picked in the dialog becomes the working folder (top bar,
+  // recent list, next dialog's default) and this terminal's own folder.
+  if (choice.folder !== app.state.folder) {
+    app.state = await hydra.setFolder(choice.folder);
+    renderFolder();
+  }
+  const pane = createPane({ agent: agentId, ...hermes, folder: choice.folder, ...(choice.model ? { model: choice.model } : {}) }, choice.title, agent);
+  const id = pane.id;
 
   if (where?.side) {
     app.custom = true;
@@ -193,6 +224,33 @@ async function spawn(agentId, where, hermes = {}) {
   layoutNow();
   focusPane(id);
   await startProcess(pane);
+}
+
+/**
+ * Adds a pane (no process yet) for a launch request.
+ * @param {SpawnRequest} launch
+ * @param {string} title  The user's name for it; '' keeps the automatic one.
+ * @param {AgentInfo} agent
+ */
+function createPane(launch, title, agent) {
+  const id = app.nextPaneId++;
+  const pane = new Pane(id, agent, paneHooks, app.state.renderer === 'gpu');
+  pane.launch = { ...launch };
+  pane.customTitle = title;
+  app.panes.set(id, pane);
+  ui.stage.append(pane.el);
+  return pane;
+}
+
+/**
+ * The agent entry for a saved launch, labelled like spawn() labels it, or
+ * undefined when that agent is not installed.
+ * @param {SpawnRequest} launch
+ */
+function agentFor(launch) {
+  const available = app.agents.find((a) => a.id === launch.agent && a.available);
+  if (!available) return undefined;
+  return launch.agent === 'hermes' && (launch.mode || launch.profile) ? { ...available, label: hermesLabel(launch) } : available;
 }
 
 /** Panes whose process is starting. An exited pane stays "exited" until the
@@ -211,8 +269,14 @@ async function startProcess(pane) {
       return;
     }
     app.byPty.set(result.id, pane);
+    // Restarting this pane later (or restoring it after a crash) goes back
+    // to the same folder and conversation.
+    pane.launch.folder = result.folder;
+    if (result.session) pane.launch.session = result.session;
+    else delete pane.launch.session;
     pane.attach(result);
     pane.setBadges(badgesFor(pane));
+    if (result.resumed) toast(`${pane.displayTitle}: previous conversation resumed`);
   } catch (error) {
     pane.exited(-1);
     toast(String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': /, ''));
@@ -262,7 +326,7 @@ const paneHooks = {
   focus: (pane) => { if (app.focused !== pane.id) focusPane(pane.id); },
   close: closePane,
   restart: (pane) => void startProcess(pane),
-  changed: () => renderMinimap(),
+  changed: () => { renderMinimap(); scheduleSave(); },
   input: (pane, data) => {
     if (!app.broadcast) {
       if (pane.ptyId !== undefined) hydra.write(pane.ptyId, data);
@@ -313,23 +377,38 @@ function badgesFor(pane) {
 
 // ---------------------------------------------------------------- title
 
+/** Bumped per launch dialog, so late async results can tell they are stale. */
+let launchDialogRun = 0;
+
 /**
- * Asks for a short title, and for Claude, Codex and Hermes chat a model,
- * before a terminal opens. Resolves to the title ('' keeps the automatic
- * name) and the model ('' keeps the configured one), or null when cancelled.
+ * Asks for a short title, the project folder, and for Claude, Codex and
+ * Hermes chat a model, before a terminal opens. Resolves to the title (''
+ * keeps the automatic name), the folder and the model ('' keeps the
+ * configured one), or null when cancelled.
  * @param {AgentInfo} agent
  * @param {{ mode?: string }} hermes
- * @returns {Promise<{ title: string, model: string } | null>}
+ * @returns {Promise<{ title: string, model: string, folder: string } | null>}
  */
 function askLaunch(agent, hermes) {
   const dialog = byId('title-dialog');
   const form = /** @type {HTMLFormElement} */ (byId('title-form'));
   const input = /** @type {HTMLInputElement} */ (byId('title-input'));
   const select = /** @type {HTMLSelectElement} */ (byId('title-model'));
+  const folderSelect = /** @type {HTMLSelectElement} */ (byId('title-folder'));
+  const browse = /** @type {HTMLButtonElement} */ (byId('title-browse'));
+  /** @param {string} chosen */
+  const fillFolders = (chosen) => {
+    const folders = [...new Set([chosen, app.state.folder, ...app.state.recent].filter(Boolean))];
+    folderSelect.innerHTML = folders.map((f) => `<option value="${escapeHtml(f)}">${escapeHtml(f)}</option>`).join('');
+    folderSelect.value = chosen;
+  };
+  let folder = app.state.folder;
+  fillFolders(folder);
   byId('title-label').textContent = `Name this ${agent.label} terminal`;
   input.value = '';
   // Only Hermes' chat takes --model; bots, routines and the wizards run on their own pins.
   const pickable = agent.id === 'hermes' ? (hermes.mode ?? 'chat') === 'chat' : Boolean(agent.models?.length);
+  const dialogRun = ++launchDialogRun;
   const fill = () => {
     const choices = agent.id === 'hermes' ? app.models.map((m) => ({ id: m.id, label: m.id })) : agent.models ?? [];
     select.innerHTML = [`<option value="">Default · ${escapeHtml(agent.model ?? 'agent default')}</option>`,
@@ -340,24 +419,34 @@ function askLaunch(agent, hermes) {
   if (pickable) {
     fill();
     if (agent.id === 'hermes' && app.models.length === 0) {
-      void hydra.hermesModels().then((models) => { app.models = models; if (!dialog.hidden) fill(); });
+      void hydra.hermesModels().then((models) => { app.models = models; if (!dialog.hidden && dialogRun === launchDialogRun) fill(); });
     }
   }
   dialog.hidden = false;
   input.focus();
   return new Promise((resolve) => {
     const done = new AbortController();
-    const finish = (/** @type {{ title: string, model: string } | null} */ value) => {
+    const finish = (/** @type {{ title: string, model: string, folder: string } | null} */ value) => {
       done.abort();
       dialog.hidden = true;
       resolve(value);
     };
-    const submit = () => finish({ title: input.value.trim(), model: pickable ? select.value : '' });
+    const submit = () => finish({ title: input.value.trim(), model: pickable ? select.value : '', folder });
+    folderSelect.addEventListener('change', () => { folder = folderSelect.value; }, { signal: done.signal });
+    // A button, not a list entry: arrowing through the list must not pop up
+    // the native picker.
+    browse.addEventListener('click', async () => {
+      const picked = await hydra.browseFolder(folder);
+      if (done.signal.aborted) return;
+      if (picked) folder = picked;
+      fillFolders(folder);
+      folderSelect.focus();
+    }, { signal: done.signal });
     form.addEventListener('submit', (event) => { event.preventDefault(); submit(); }, { signal: done.signal });
     form.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); finish(null); }
       // A select swallows Enter instead of submitting its form.
-      else if (event.key === 'Enter' && event.target === select) { event.preventDefault(); submit(); }
+      else if (event.key === 'Enter' && event.target instanceof HTMLSelectElement) { event.preventDefault(); submit(); }
     }, { signal: done.signal });
     dialog.addEventListener('mousedown', (event) => { if (event.target === dialog) finish(null); }, { signal: done.signal });
   });
@@ -396,7 +485,10 @@ async function openAllBots() {
   const open = new Set([...app.panes.values()].filter((p) => p.launch.mode === 'bot').map((p) => p.launch.profile ?? 'default'));
   const todo = app.hermes.bots.filter((b) => !open.has(b.name));
   const free = app.maxTerminals - app.panes.size;
-  for (const bot of todo.slice(0, free)) await spawnHermes('bot', bot.name);
+  for (const bot of todo.slice(0, free)) {
+    // Esc on one bot's dialog stops the whole run, not just that bot.
+    if ((await spawnHermes('bot', bot.name)) === false) return;
+  }
   if (todo.length > free) toast(`${todo.length - free} bot${todo.length - free === 1 ? '' : 's'} did not fit (8 terminals max)`);
 }
 
@@ -562,6 +654,221 @@ function layoutNow() {
   ui.empty.hidden = app.panes.size > 0;
   ui.stage.classList.toggle('is-zoomed', app.zoomed !== undefined);
   renderChrome();
+  scheduleSave();
+}
+
+// ---------------------------------------------------------------- crash recovery
+//
+// Every change to the panes is saved (main/workspace.js has the why). After a
+// crash or power cut the start screen offers to reopen every terminal in its
+// folder and layout, each resuming its own Claude, Codex or Hermes session.
+
+/** @type {number | undefined} */
+let saveTimer;
+let lastSaved = '';
+
+function scheduleSave() {
+  if (!app.ready) return;
+  window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => void saveWorkspace(), 400);
+}
+
+/** @param {boolean} [poll]  The 15 s timer: also writes while a session id is still pending. */
+async function saveWorkspace(poll = false) {
+  if (!app.ready) return;
+  const panes = leaves(app.root).flatMap((id) => {
+    const pane = app.panes.get(id);
+    return pane ? [{ id, title: pane.customTitle, launch: { ...pane.launch }, ...(pane.ptyId !== undefined ? { ptyId: pane.ptyId } : {}) }] : [];
+  });
+  const body = { preset: app.preset, custom: app.custom, root: app.root, focused: app.focused, panes };
+  const key = JSON.stringify(body);
+  // Status changes fire often; write only when something worth keeping moved,
+  // or while a running Codex or Hermes chat still waits for its session id.
+  const pending = panes.some((p) => p.ptyId !== undefined && !p.launch.session
+    && (p.launch.agent === 'codex' || (p.launch.agent === 'hermes' && (p.launch.mode ?? 'chat') === 'chat')));
+  if (key === lastSaved && !(poll && pending)) return;
+  lastSaved = key;
+  const found = await hydra.saveWorkspace({ savedAt: new Date().toISOString(), ...body }).catch(() => ({}));
+  for (const [id, session] of Object.entries(found)) {
+    const pane = app.panes.get(Number(id));
+    if (pane) pane.launch.session = session;
+  }
+}
+
+function renderRestore() {
+  const ws = app.restorable;
+  ui.restore.hidden = !ws;
+  if (!ws) return;
+  const n = ws.panes.length;
+  const plural = n === 1 ? '' : 's';
+  /** @type {Map<string, number>} */
+  const kinds = new Map();
+  for (const p of ws.panes) {
+    const label = app.agents.find((a) => a.id === p.launch.agent)?.label ?? p.launch.agent;
+    kinds.set(label, (kinds.get(label) ?? 0) + 1);
+  }
+  const mix = [...kinds].map(([label, count]) => `${count} ${label}`).join(', ');
+  const when = new Date(ws.savedAt).toLocaleString();
+  ui.restore.classList.toggle('is-unclean', app.restoreUnclean);
+  ui.restoreMsg.textContent = app.restoreUnclean
+    ? `Eisa Bots did not shut down normally (crash or power cut). ${n} terminal${plural} were open at ${when} (${mix}). Restoring reopens each in its folder and resumes its conversation.`
+    : `Last session, ${when}: ${n} terminal${plural} (${mix}). Restoring reopens each in its folder and resumes its conversation.`;
+  ui.restoreBtn.textContent = `Restore ${n} terminal${plural}`;
+}
+
+/** Reopens what the last run had open, each terminal resuming its session. */
+async function restoreWorkspace() {
+  const ws = app.restorable;
+  if (!ws) return;
+  app.restorable = undefined;
+  renderRestore();
+  /** @type {Map<number, number>} saved pane id -> new pane id */
+  const ids = new Map();
+  /** @type {Pane[]} */
+  const created = [];
+  let skipped = 0;
+  const open = new Set([...app.panes.values()].map((p) => p.launch.session).filter(Boolean));
+  for (const saved of ws.panes) {
+    // Already open (resumed by hand, or restored before): never two copies.
+    if (saved.launch.session && open.has(saved.launch.session)) continue;
+    const agent = agentFor(saved.launch);
+    if (!agent || app.panes.size >= app.maxTerminals) {
+      skipped++;
+      continue;
+    }
+    const pane = createPane(saved.launch, saved.title, agent);
+    ids.set(saved.id, pane.id);
+    created.push(pane);
+  }
+  placeRestored(ws, ids, []);
+  if (skipped) toast(`${skipped} terminal${skipped === 1 ? '' : 's'} could not be restored (agent missing or no free slot)`);
+  // One at a time, a moment apart: eight agents booting in the same instant
+  // swamp the machine, and an agent that times out waiting for the terminal
+  // to answer its startup queries gets the late answer typed into its prompt.
+  for (const [i, pane] of created.entries()) {
+    if (i > 0) await new Promise((resolve) => window.setTimeout(resolve, 1200));
+    if (app.panes.has(pane.id)) await startProcess(pane);
+  }
+}
+
+/**
+ * After a renderer crash the main process reloads the window; the agents never
+ * stopped. Rebuild the panes around them and replay their recent output.
+ * @param {InitPayload['live']} live
+ * @param {Workspace | undefined} ws
+ */
+async function reattach(live, ws) {
+  const byPtyId = new Map(live.map((t) => [t.id, t]));
+  /** @type {Map<number, number>} */
+  const ids = new Map();
+  /** @type {[Pane, InitPayload['live'][number]][]} */
+  const running = [];
+  /** @type {number[]} */
+  const extras = [];
+  for (const saved of ws?.panes ?? []) {
+    const terminal = saved.ptyId === undefined ? undefined : byPtyId.get(saved.ptyId);
+    const launch = terminal ? { ...saved.launch, ...terminal.launch } : saved.launch;
+    const agent = agentFor(launch);
+    if (!agent) continue;
+    const pane = createPane(launch, saved.title, agent);
+    ids.set(saved.id, pane.id);
+    if (terminal) {
+      running.push([pane, terminal]);
+      byPtyId.delete(terminal.id);
+    } else {
+      pane.exited(0); // ended while the window was down; Enter resumes it
+    }
+  }
+  // Terminals opened after the last save.
+  for (const terminal of byPtyId.values()) {
+    const agent = agentFor(terminal.launch);
+    if (!agent) continue;
+    const pane = createPane(terminal.launch, '', agent);
+    extras.push(pane.id);
+    running.push([pane, terminal]);
+  }
+  placeRestored(ws, ids, extras);
+  let attached = 0;
+  for (const [pane, terminal] of running) {
+    const replay = await hydra.attach(terminal.id);
+    if (replay === null) {
+      pane.exited(0);
+      continue;
+    }
+    app.byPty.set(terminal.id, pane);
+    pane.attach({ id: terminal.id, folder: terminal.launch.folder ?? '', headroom: terminal.headroom });
+    pane.replay(replay);
+    pane.setBadges(badgesFor(pane));
+    attached++;
+  }
+  renderChrome();
+  toast(`The window crashed and was reloaded: ${attached} running terminal${attached === 1 ? '' : 's'} reconnected`);
+}
+
+/**
+ * Lays out restored panes: the saved tree when the window was empty and it
+ * still fits, else appended to what is open.
+ * @param {Workspace | undefined} ws
+ * @param {Map<number, number>} ids  saved pane id -> new pane id
+ * @param {number[]} extras  New panes the saved tree does not know.
+ */
+function placeRestored(ws, ids, extras) {
+  const fresh = [...ids.values()];
+  if (app.root === null && ws) {
+    /** @type {LayoutNode | null} */
+    let tree = null;
+    try {
+      tree = remapTree(ws.root, ids);
+    } catch {
+      tree = null;
+    }
+    const fits = tree !== null && leaves(tree).length === fresh.length;
+    if (PRESETS.includes(/** @type {Preset} */ (ws.preset))) app.preset = /** @type {Preset} */ (ws.preset);
+    app.custom = fits && ws.custom;
+    app.root = fits ? tree : buildPreset(fresh, app.preset);
+  } else {
+    app.root = app.custom
+      ? fresh.reduce((/** @type {LayoutNode | null} */ root, id) => insert(root, id, null, 'right'), app.root)
+      : buildPreset([...leaves(app.root), ...fresh], app.preset);
+  }
+  for (const id of extras) {
+    app.root = app.custom ? insert(app.root, id, null, 'right') : buildPreset([...leaves(app.root), id], app.preset);
+  }
+  app.zoomed = undefined;
+  layoutNow();
+  focusPane((ws?.focused !== undefined ? ids.get(ws.focused) : undefined) ?? fresh[0] ?? extras[0]);
+}
+
+/**
+ * A saved layout tree with its pane ids swapped for the new ones; panes that
+ * were not restored drop out. Throws on a malformed tree.
+ * @param {unknown} node
+ * @param {Map<number, number>} ids
+ * @returns {LayoutNode | null}
+ */
+function remapTree(node, ids) {
+  const n = /** @type {any} */ (node);
+  if (n?.kind === 'leaf' && Number.isInteger(n.id)) {
+    const id = ids.get(n.id);
+    return id === undefined ? null : { kind: 'leaf', id };
+  }
+  if (n?.kind !== 'split' || (n.axis !== 'row' && n.axis !== 'col') || !Array.isArray(n.children)
+    || !Array.isArray(n.sizes) || n.children.length !== n.sizes.length) throw new Error('Malformed layout');
+  /** @type {LayoutNode[]} */
+  const children = [];
+  /** @type {number[]} */
+  const sizes = [];
+  n.children.forEach((/** @type {unknown} */ child, /** @type {number} */ i) => {
+    const kept = remapTree(child, ids);
+    if (kept) {
+      children.push(kept);
+      sizes.push(Math.max(Number(n.sizes[i]) || 0, 0.01));
+    }
+  });
+  if (children.length === 0) return null;
+  if (children.length === 1) return children[0];
+  const sum = sizes.reduce((a, b) => a + b, 0);
+  return { kind: 'split', axis: n.axis, children, sizes: sizes.map((size) => size / sum) };
 }
 
 /** @param {HTMLElement} el @param {Rect} rect */
@@ -765,6 +1072,8 @@ function toggleBroadcast() {
 // ---------------------------------------------------------------- chrome
 
 function bindChrome() {
+  ui.restoreBtn.addEventListener('click', () => void restoreWorkspace());
+  ui.restoreDismiss.addEventListener('click', () => { ui.restore.hidden = true; });
   ui.folder.addEventListener('click', async () => {
     app.state = await hydra.pickFolder();
     renderFolder();
@@ -787,6 +1096,13 @@ function bindChrome() {
     if (/** @type {HTMLElement} */ (event.target).closest('[data-act="headroom"]')) void toggleHeadroom();
   });
   ui.skillList.addEventListener('click', (event) => {
+    // A repo link opens GitHub in the browser; it must not also type the skill.
+    if (/** @type {HTMLElement} */ (event.target).closest('a')) return;
+    const group = /** @type {HTMLElement} */ (event.target).closest('li.group');
+    if (group instanceof HTMLElement && group.dataset.category && !ui.skillSearch.value.trim()) {
+      toggleCategory(group.dataset.category);
+      return;
+    }
     const item = /** @type {HTMLElement} */ (event.target).closest('li.skill');
     if (!(item instanceof HTMLElement)) return;
     if (item.dataset.skill) insertSkill(item.dataset.skill, item.dataset.agent ?? 'claude');
@@ -966,33 +1282,62 @@ function toggleDrawer(open = ui.drawer.hidden === true) {
   }
 }
 
-/** Section order in the skills drawer; anything else follows alphabetically. */
-const SKILL_GROUPS = ['bundled', 'caveman', 'claude-mem', 'codex', 'hermes'];
-const SKILL_GROUP_LABELS = /** @type {Record<string, string>} */ ({
-  bundled: 'Built-in (Claude)', caveman: 'Caveman plugin', 'claude-mem': 'claude-mem plugin', codex: 'Codex', hermes: 'Hermes',
-});
+const OPEN_CATEGORIES_KEY = 'eisa.skills.openCategories';
+/** Drawer categories the user expanded; a search shows every match regardless. */
+const openCategories = new Set(/** @type {string[]} */ (readStored(OPEN_CATEGORIES_KEY, [])));
 let skillCursor = 0;
+
+/** @param {string} key @param {unknown} fallback */
+function readStored(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** Where a skill comes from, when that is not plain "built in for Claude". @param {Skill} s */
+function skillOrigin(s) {
+  if (s.agent === 'hermes') return 'Hermes';
+  if (s.agent === 'codex') return 'Codex';
+  return s.source === 'bundled' ? '' : s.source;
+}
 
 function renderSkills() {
   const query = ui.skillSearch.value.trim().toLowerCase();
-  const shown = app.skills.filter((s) => !query || `${s.name} ${s.description} ${s.source}`.toLowerCase().includes(query));
+  const shown = app.skills.filter((s) => !query || `${s.name} ${s.description} ${s.source} ${s.category}`.toLowerCase().includes(query));
+  // Main sends the skills sorted by category, GitHub ones first, so insertion order is display order.
   /** @type {Map<string, Skill[]>} */
   const groups = new Map();
-  for (const skill of shown) {
-    const key = skill.agent === 'claude' ? skill.source : skill.agent;
-    groups.set(key, [...(groups.get(key) ?? []), skill]);
-  }
-  const rank = (/** @type {string} */ key) => (SKILL_GROUPS.includes(key) ? SKILL_GROUPS.indexOf(key) : SKILL_GROUPS.length);
-  const ordered = [...groups].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
+  for (const skill of shown) groups.set(skill.category, [...(groups.get(skill.category) ?? []), skill]);
   skillCursor = 0;
-  ui.skillList.innerHTML = ordered.map(([key, skills]) => `
-    <li class="group">${escapeHtml(SKILL_GROUP_LABELS[key] ?? `${key} plugin`)} <span>${skills.length}</span></li>
-    ${skills.map((s) => `
-    <li class="skill" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}" title="${escapeHtml(s.description)}">
+  ui.skillList.innerHTML = [...groups].map(([category, skills]) => {
+    const open = Boolean(query) || openCategories.has(category);
+    return `
+    <li class="group ${open ? 'is-open' : ''}" data-category="${escapeHtml(category)}" title="${open ? 'Collapse' : 'Expand'}">
+      ${escapeHtml(category)} <span>${skills.length}</span></li>
+    ${open ? skills.map((s) => `
+    <li class="skill${s.featured ? ' is-featured' : ''}" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}" title="${escapeHtml(s.description)}">
       <code>${s.agent === 'codex' ? '$' : '/'}${escapeHtml(s.name)}</code>
       <p>${escapeHtml(s.description)}</p>
-    </li>`).join('')}`).join('') || '<li class="none">No skill matches.</li>';
+      <div class="skill-meta">${skillOrigin(s) ? `${escapeHtml(skillOrigin(s))} · ` : ''}${s.repo
+        ? `<a href="https://github.com/${escapeHtml(s.repo)}" target="_blank" rel="noreferrer" title="Open the project on GitHub">github.com/${escapeHtml(s.repo)}</a>`
+        : '<span title="Written for Hydra / Eisa Bots; no public repo recorded">local</span>'}</div>
+    </li>`).join('') : ''}`;
+  }).join('') || '<li class="none">No skill matches.</li>';
   markSkillCursor();
+}
+
+/** @param {string} category */
+function toggleCategory(category) {
+  if (openCategories.has(category)) openCategories.delete(category);
+  else openCategories.add(category);
+  try {
+    localStorage.setItem(OPEN_CATEGORIES_KEY, JSON.stringify([...openCategories]));
+  } catch {
+    // Remembering is a convenience; the drawer works without it.
+  }
+  renderSkills();
 }
 
 function markSkillCursor() {
@@ -1048,7 +1393,9 @@ function compact(n) {
 function insertSkill(name, skillAgent) {
   const pane = focusedPane();
   if (!pane || pane.ptyId === undefined) return toast('Focus a running terminal first');
+  if (!['claude', 'codex', 'hermes'].includes(pane.agent.id)) return toast('Skills run in Claude, Codex or Hermes terminals');
   const prefix = pane.agent.id === 'codex' ? '$' : '/';
+  if (pane.agent.id === 'codex' && name.includes(':')) return toast('That is a Claude plugin skill; focus a Claude terminal');
   if (skillAgent === 'codex' && pane.agent.id !== 'codex') return toast('That skill is installed for Codex; focus a Codex terminal');
   if (skillAgent === 'hermes' && pane.agent.id !== 'hermes') return toast('That skill is installed for Hermes; focus a Hermes terminal');
   if (skillAgent !== 'hermes' && pane.agent.id === 'hermes') return toast('That skill is for Claude/Codex; Hermes skills are in the Hermes group');
@@ -1095,6 +1442,10 @@ function paletteCommands() {
   });
   for (const preset of PRESETS) {
     commands.push({ group: 'Layout', label: preset[0].toUpperCase() + preset.slice(1), run: () => applyPreset(preset) });
+  }
+  if (app.restorable) {
+    const n = app.restorable.panes.length;
+    commands.push({ group: 'Session', label: 'Restore last session', hint: `${n} terminal${n === 1 ? '' : 's'}`, run: () => void restoreWorkspace() });
   }
   commands.push(
     { group: 'Pane', label: 'Rename focused terminal', hint: 'Ctrl+Shift+R', run: () => focusedPane()?.rename() },

@@ -39,6 +39,12 @@ export interface Skill {
   description: string;
   agent: 'claude' | 'codex' | 'hermes';
   source: string;
+  /** Drawer section, e.g. "Frontend & Design"; the list comes sorted by it. */
+  category: string;
+  /** GitHub owner/repo it was installed from, when recorded. */
+  repo?: string;
+  /** Added from a GitHub repo (not Eisa Bots' own or Hermes' built-ins); sorted first in its section. */
+  featured: boolean;
 }
 
 export interface LiteState {
@@ -80,6 +86,29 @@ export interface SpawnRequest {
   profile?: string;
   /** This terminal only: overrides the configured model. */
   model?: string;
+  /** Conversation to resume (Claude/Codex uuid, Hermes session id); main picks or finds one when absent. */
+  session?: string;
+  /** Folder to run in; absent means the current working folder. */
+  folder?: string;
+}
+
+export interface SavedPane {
+  id: number;
+  title: string;
+  launch: SpawnRequest;
+  /** Live terminal; only meaningful to the app process that saved it. */
+  ptyId?: number;
+}
+
+/** The open terminals and their layout, as saved to data/eisa-bots-workspace.json. */
+export interface Workspace {
+  savedAt: string;
+  pid?: number;
+  preset: string;
+  custom: boolean;
+  root: unknown;
+  focused?: number;
+  panes: SavedPane[];
 }
 
 export interface InitPayload {
@@ -88,12 +117,22 @@ export interface InitPayload {
   hermes: HermesStatus;
   state: LiteState;
   maxTerminals: number;
+  /** Terminals still running from before this page loaded (the window was reloaded after a crash). */
+  live: { id: number; launch: SpawnRequest; headroom: boolean }[];
+  /** What this app run last saved; the layout to rebuild around live terminals. */
+  workspace?: Workspace;
+  /** The previous run: unclean when it ended without quitting; last is what it had open. */
+  previous: { unclean: boolean; last?: Workspace };
 }
 
 export interface SpawnResult {
   id: number;
   folder: string;
   headroom: boolean;
+  /** Session the terminal runs under; pass it back to resume. */
+  session?: string;
+  /** True when an earlier conversation was resumed. */
+  resumed: boolean;
 }
 
 export interface HydraBridge {
@@ -104,6 +143,8 @@ export interface HydraBridge {
   setHeadroom(on: boolean): Promise<ToolStatus[]>;
   pickFolder(): Promise<LiteState>;
   setFolder(folder: string): Promise<LiteState>;
+  /** Native folder picker; resolves to the chosen path without changing the working folder. */
+  browseFolder(from?: string): Promise<string | undefined>;
   setDefaultAgent(agent: string): Promise<LiteState>;
   memory(): Promise<number>;
   hermesStatus(): Promise<HermesStatus>;
@@ -118,7 +159,11 @@ export interface HydraBridge {
   writeClipboard(text: string): Promise<void>;
   pathForFile(file: File): string;
 
+  /** Saves the open terminals; returns Codex/Hermes session ids found since the last save, by pane id. */
+  saveWorkspace(workspace: Workspace): Promise<Record<number, string>>;
   spawn(request: SpawnRequest & { cols: number; rows: number }): Promise<SpawnResult>;
+  /** Takes over a running terminal after a reload: its recent output, or null when it has exited. */
+  attach(id: number): Promise<string | null>;
   write(id: number, data: string): void;
   resize(id: number, cols: number, rows: number): void;
   ack(id: number, bytes: number): void;

@@ -1,6 +1,6 @@
 ---
 name: eisa-toolbox
-description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, ghost-editor (talking-head reels), HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
 ---
 
 # Eisa Bots toolbox
@@ -32,6 +32,7 @@ cmd, bash, and Claude's own Bash tool.
 | Scan files or a URL for AI-slop design, no agent needed | Impeccable CLI | `impeccable detect <dir, file or url>` |
 | Make or edit a video, start to finish | Eisa Video Editor | `/eisa-video-editor`, or "help me make a video" |
 | Render HTML/CSS/JS to MP4 | HyperFrames | `/hyperframes` |
+| Raw talking-head phone clip to a finished vertical reel | ghost-editor | `/ghost-editor`, then hand it the video |
 | Captions from speech | Whisper | `whisper-transcribe <file> --srt out.srt` |
 | Cut, join, convert media | FFmpeg | `ffmpeg`, `ffprobe` |
 | Download a reference video | yt-dlp | `yt-dlp <url>` |
@@ -140,6 +141,7 @@ your style (brand sheet), cut, captions, storyboard review, render.
 | `ffmpeg` / `ffprobe` | Standard FFmpeg; for example `ffmpeg -i in.mp4 -af silencedetect=n=-30dB:d=0.1 -f null -` finds pauses |
 | `yt-dlp <url>` | `-o "References/%(id)s.%(ext)s"` saves into the project's References folder |
 | Remotion | React video. Scaffold with `npx create-video`, then `npx remotion studio`, `npx remotion render`. A ready install sits in `runtime/video-editor/remotion-project`. |
+| `/ghost-editor` (kurbaitaev/ghost-editor) | Raw talking-head recording (retakes, pauses) to a 1080x1920 reel: best take per sentence, pause trim, word-timed captions off the face, motion scenes, SFX, B-roll. 19 styles (`recipes/`, `docs/PLAYBOOK.md`) and presets `clean`, `editorial`, `meme`, `cinematic`, `launch`, `kinetic`, `pop`. Its Python stack lives in `data/venvs/ghost-media` (`MEDIA_PY`, `WHISPER` are set in every terminal). Check with `bash scripts/doctor.sh` in the skill folder. Optional `GEMINI_API_KEY` in the skill's `.env` turns on take judging and B-roll checks. Not for landscape screen recordings. |
 
 ## SEO: claude-seo (AgriciDaniel/claude-seo)
 

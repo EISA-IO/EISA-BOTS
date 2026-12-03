@@ -23,7 +23,11 @@ export const DARWIN_TARGET = ARCH === 'arm64' ? 'aarch64-apple-darwin' : 'x86_64
 export const APP_DIR = path.resolve(here, '..', '..');
 
 /** The Hydra install root that holds runtime/ and data/. */
-export const HYDRA_ROOT = process.env.HYDRA_ROOT ? path.resolve(process.env.HYDRA_ROOT) : findRoot();
+// HYDRA_ROOT pins the folder for development, tests and the bootstrap. The
+// packaged app (which runs as administrator) ignores it: a per-user
+// environment variable must not choose which programs an admin process runs.
+const packagedApp = Boolean(process.versions.electron) && !process.defaultApp;
+export const HYDRA_ROOT = process.env.HYDRA_ROOT && !packagedApp ? path.resolve(process.env.HYDRA_ROOT) : findRoot();
 
 /**
  * Nearest folder above the app (dev) or the executable (packaged) that holds
@@ -47,6 +51,14 @@ export const CODEX_DIR = path.join(DATA_DIR, '.codex');
 export const AGENTS_DIR = path.join(DATA_DIR, '.agents');
 export const SETTINGS_FILE = path.join(DATA_DIR, 'settings.txt');
 export const LITE_STATE_FILE = path.join(DATA_DIR, 'eisa-bots.json');
+/** The open terminals (agent, model, folder, resumable session id) and their layout; rewritten on every change. */
+export const WORKSPACE_FILE = path.join(DATA_DIR, 'eisa-bots-workspace.json');
+/** Copy of the last workspace that had terminals, taken at startup, so a new session cannot overwrite it before it is restored. */
+export const WORKSPACE_LAST_FILE = path.join(DATA_DIR, 'eisa-bots-workspace.last.json');
+/** Exists while the app runs; still there at startup means the last run never quit (crash, power cut). */
+export const RUNNING_FILE = path.join(DATA_DIR, 'eisa-bots.running');
+/** Main-process log: crashes, renderer losses, unclean starts. */
+export const LOG_FILE = path.join(DATA_DIR, 'logs', 'eisa-bots.log');
 /** Where the app kept its state before the Eisa Bots rebrand; read once to carry folders over. */
 export const LEGACY_STATE_FILE = path.join(DATA_DIR, 'hydra-lite.json');
 /** Portable secrets shared with full Hydra (OPENROUTER_API_KEY and friends). */
@@ -76,8 +88,19 @@ export const RTK_EXE = path.join(DATA_DIR, 'bin', IS_WIN ? 'rtk.exe' : 'rtk');
 export const UV_DIR = path.join(DATA_DIR, 'uv');
 export const HEADROOM_VENV = path.join(UV_DIR, 'tools', 'headroom-ai');
 
+/**
+ * Python 3.11 venv with ghost-editor's media stack (numpy, OpenCV, MediaPipe,
+ * openai-whisper, torch CPU, google-genai), built on Hydra's bundled 3.11 with
+ * --system-site-packages so its packages stay visible. First on PATH, so a bare
+ * `python`/`python3` in any terminal is this superset (ghost-editor's scripts
+ * run as `python3 scripts/x.py` and import numpy/cv2 directly).
+ */
+export const MEDIA_VENV = path.join(DATA_DIR, 'venvs', 'ghost-media');
+export const MEDIA_VENV_BIN = path.join(MEDIA_VENV, IS_WIN ? 'Scripts' : 'bin');
+
 /** Directories prepended to PATH for every terminal, in priority order. */
 export const PATH_PREPEND = [
+  MEDIA_VENV_BIN,
   path.join(DATA_DIR, 'bin'),
   path.join(RUNTIME_DIR, 'bin'),
   // Bundled Git for Windows (MSYS bash/coreutils + git.exe) so `bash` and
