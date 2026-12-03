@@ -334,6 +334,8 @@ export function sanitize(raw) {
     }
     // A relative folder would resolve against the app's own working folder.
     if (launch.folder !== undefined && !path.isAbsolute(launch.folder)) delete launch.folder;
+    // A finished package build comes back as a plain shell, not a second build.
+    if (l.agent === 'pwsh' && launch.mode === 'portable') delete launch.mode;
     if (typeof l.session === 'string' && validSession(l.agent, l.session)) launch.session = l.session;
     panes.push({
       id: p.id,

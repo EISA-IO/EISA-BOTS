@@ -69,6 +69,22 @@ jobs:
         working-directory: lite
         run: node scripts/ui-smoke.mjs "../Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS/Electron"
 
+      # The zip a user carries to another Mac: built, unzipped somewhere else,
+      # started from there (relocate.js must repoint it to the new folder).
+      - name: Portable package, started from another folder
+        working-directory: lite
+        run: |
+          set -x
+          node src/main/portable.mjs "$RUNNER_TEMP/pkg"
+          ZIP=$(ls "$RUNNER_TEMP"/pkg/Eisa-Bots-Portable-*-mac.zip)
+          mkdir "$RUNNER_TEMP/moved" && ditto -x -k "$ZIP" "$RUNNER_TEMP/moved"
+          MOVED=$(ls -d "$RUNNER_TEMP"/moved/Eisa-Bots-Portable-*-mac)
+          cat "$MOVED/START HERE.txt"
+          "$MOVED/runtime/agents/claude/claude" --version
+          test "$(cat "$MOVED/data/eisa-bots-root.txt")" = "$(cd .. && pwd)"
+          node scripts/ui-smoke.mjs "$MOVED/Eisa-Bots-mac/Eisa Bots.app/Contents/MacOS/Electron"
+          test "$(cat "$MOVED/data/eisa-bots-root.txt")" = "$MOVED"
+
   windows:
     runs-on: windows-2025
     timeout-minutes: 150

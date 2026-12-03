@@ -26,7 +26,8 @@ export const APP_DIR = path.resolve(here, '..', '..');
 // HYDRA_ROOT pins the folder for development, tests and the bootstrap. The
 // packaged app (which runs as administrator) ignores it: a per-user
 // environment variable must not choose which programs an admin process runs.
-const packagedApp = Boolean(process.versions.electron) && !process.defaultApp;
+// Electron started as plain Node (ELECTRON_RUN_AS_NODE, by the app itself) is a script run, not the app.
+const packagedApp = Boolean(process.versions.electron) && !process.defaultApp && !process.env.ELECTRON_RUN_AS_NODE;
 export const HYDRA_ROOT = process.env.HYDRA_ROOT && !packagedApp ? path.resolve(process.env.HYDRA_ROOT) : findRoot();
 
 /**

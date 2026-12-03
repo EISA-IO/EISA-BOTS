@@ -208,8 +208,16 @@ async function spawn(agentId, where, hermes = {}) {
     renderFolder();
   }
   const pane = createPane({ agent: agentId, ...hermes, folder: choice.folder, ...(choice.model ? { model: choice.model } : {}) }, choice.title, agent);
-  const id = pane.id;
+  await placeAndStart(pane, where);
+}
 
+/**
+ * Puts a new pane into the layout, focuses it and starts its process.
+ * @param {Pane} pane
+ * @param {{ target?: number, side?: Side }} [where]  Omit to auto-place.
+ */
+async function placeAndStart(pane, where) {
+  const id = pane.id;
   if (where?.side) {
     app.custom = true;
     app.root = insert(app.root, id, where.target ?? null, where.side);
@@ -224,6 +232,20 @@ async function spawn(agentId, where, hermes = {}) {
   layoutNow();
   focusPane(id);
   await startProcess(pane);
+}
+
+/**
+ * Builds the portable package (every dependency inside, logins included) into
+ * a folder the user picks, in a shell pane so the progress stays in the app.
+ */
+async function buildPortable() {
+  const agent = app.agents.find((a) => a.id === 'pwsh' && a.available);
+  if (!agent) return toast('The shell is not available');
+  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
+  toast('Pick the drive or folder for the package (needs about 15 GB free)');
+  const dest = await hydra.browseFolder();
+  if (!dest) return;
+  await placeAndStart(createPane({ agent: 'pwsh', mode: 'portable', folder: dest }, 'Portable package', agent));
 }
 
 /**
@@ -1464,6 +1486,7 @@ function paletteCommands() {
     { group: 'Hermes', label: 'Run messaging gateway (serves every bot)', run: () => void spawnHermes('gateway') },
     { group: 'Hermes', label: 'Hermes setup wizard', run: () => void spawnHermes('setup') },
     { group: 'Hermes', label: 'Hermes doctor', run: () => void spawnHermes('doctor') },
+    { group: 'App', label: 'Build portable package…', hint: 'zip with every dependency, for other PCs', run: () => void buildPortable() },
     { group: 'Tools', label: 'Token savers: status and savings', run: () => togglePower(true) },
     { group: 'Folder', label: 'Choose working folder…', run: () => ui.folder.click() },
     app.state.renderer === 'gpu'

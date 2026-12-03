@@ -47,7 +47,7 @@ export function repairMovedFolder() {
       if (keys) pairs.push(keys);
       dropGatewayRecords();
       repointShortcut();
-      for (const file of filesToRepair()) {
+      for (const file of new Set([...filesToRepair(), ...scanForOldRoot(previous)])) {
         // One locked or read-only file must not stop the rest, nor keep the
         // new root from being recorded.
         try {
@@ -144,7 +144,8 @@ function previousRoot() {
     if (!home || existsSync(home)) continue;
     // home is <root>\runtime\hermes\python\<ver> or <root>\data\uv\python\<ver>;
     // a root that itself contains a "data" or "runtime" folder must still parse.
-    const match = /^(.*)[\\/](?:runtime[\\/]hermes[\\/]python|data[\\/]uv[\\/]python)[\\/][^\\/]+[\\/]?$/i.exec(home);
+    // On macOS the home ends in /bin.
+    const match = /^(.*)[\\/](?:runtime[\\/]hermes[\\/]python|data[\\/]uv[\\/]python)[\\/][^\\/]+(?:[\\/]bin)?[\\/]?$/i.exec(home);
     if (match) return match[1];
   }
   return undefined;
@@ -181,14 +182,69 @@ function filesToRepair() {
     ];
     for (const venv of venvs) {
       files.push(path.join(venv, 'pyvenv.cfg'));
-      const site = path.join(venv, 'Lib', 'site-packages');
-      for (const name of list(site)) {
-        if (/^__editable__.*\.py$/i.test(name) || /\.pth$/i.test(name)) files.push(path.join(site, name));
-        if (/\.dist-info$/i.test(name)) files.push(path.join(site, name, 'direct_url.json'));
+      // Lib\site-packages on Windows, lib/pythonX.Y/site-packages on macOS.
+      const sites = IS_WIN
+        ? [path.join(venv, 'Lib', 'site-packages')]
+        : list(path.join(venv, 'lib')).map((py) => path.join(venv, 'lib', py, 'site-packages'));
+      for (const site of sites) {
+        for (const name of list(site)) {
+          if (/^__editable__.*\.py$/i.test(name) || /\.pth$/i.test(name)) files.push(path.join(site, name));
+          if (/\.dist-info$/i.test(name)) files.push(path.join(site, name, 'direct_url.json'));
+        }
       }
     }
   }
   return files.filter((file) => existsSync(file));
+}
+
+/** Folders holding the config Eisa's tools write (plugin lists, hooks, venvs). */
+const SCAN_ROOTS = ['.claude', '.codex', '.agents', '.config', '.local', 'bin', 'eisa-hermes', 'venvs', path.join('uv', 'tools'), 'claude-seo'];
+/** Never config: history, caches, package trees, browsers. */
+const SCAN_SKIP = new Set(['node_modules', '.git', '__pycache__', 'projects', 'file-history', 'shell-snapshots', 'backups',
+  'sessions', 'logs', 'cache', 'audio_cache', 'image_cache', 'appdata', 'site-packages', 'lib', 'include', 'ms-playwright',
+  'installs', 'chroma', 'telemetry']);
+
+/**
+ * Every small text file under the config folders that still names the old
+ * root, in any of the spellings rewrite() handles. Catches what no fixed list
+ * can: Claude's installed_plugins.json / known_marketplaces.json, settings
+ * hooks, venv shebang scripts, and whatever a future tool writes.
+ * @param {string} previous
+ */
+export function scanForOldRoot(previous) {
+  const needles = [previous.replace(/\//g, '\\'), previous.replace(/\\/g, '/'), previous.replace(/[\\/]/g, '\\\\')]
+    .map((n) => Buffer.from(n.toLowerCase(), 'latin1'));
+  /** @type {string[]} */
+  const found = [];
+  /** @param {string} dir @param {number} depth */
+  const walk = (dir, depth) => {
+    if (depth > 12) return;
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (!SCAN_SKIP.has(entry.name.toLowerCase())) walk(full, depth + 1);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      try {
+        if (statSync(full).size > 1024 * 1024) continue;
+        const bytes = readFileSync(full);
+        if (bytes.indexOf(0) !== -1) continue; // binary
+        const lower = Buffer.from(bytes.toString('latin1').toLowerCase(), 'latin1');
+        if (needles.some((n) => lower.includes(n))) found.push(full);
+      } catch {
+        // Unreadable: skip.
+      }
+    }
+  };
+  for (const root of SCAN_ROOTS) walk(path.join(DATA_DIR, root), 0);
+  return found;
 }
 
 /**

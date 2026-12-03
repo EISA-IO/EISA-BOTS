@@ -97,6 +97,24 @@ location is kept in `data/eisa-bots-root.txt`; the move is noted in
 `data/logs/eisa-bots.log`. Saved folders that do not exist on the new PC are
 dropped, and new terminals fall back to the Hydra folder.
 
+### Portable package (no bootstrap on the other PC)
+
+Command palette → **Build portable package…** → pick a drive or folder. A
+shell pane runs `src/main/portable.mjs`, which copies the app, `runtime/` and
+the `data/` config the tools need (skills, plugins, venvs, Hermes install,
+settings, logins) into `Eisa-Bots-Portable-<date>\`, then zips it. Chat
+history, caches, logs and unrelated full-Hydra data stay out (about 15 GB).
+On the other PC: unzip, start `Eisa-Bots.cmd`; `START HERE.txt` inside says
+the same. No `npm run bootstrap`, nothing installed.
+
+The zip holds working Claude, Codex, Hermes and OpenRouter logins in plain
+files: keep it on drives you control and never upload it.
+
+On macOS the same command packs `Eisa-Bots-mac/Eisa Bots.app` with rsync and
+zips it with `ditto` (symlinks and exec bits kept); it runs on Macs of the same
+CPU type. The Mac job in the "Bootstrap on clean machines" workflow builds the
+package, unzips it elsewhere and starts the app from there.
+
 ## Crash and power-cut recovery
 
 Every terminal runs under a session id Eisa Bots can resume (Claude:
@@ -202,7 +220,12 @@ This repo's source (`src/main/paths.js`, `agents.js`, `hermes.js`, `tools.js`)
 already branches on `process.platform` for the Windows/Mac differences found
 so far: binary names (`claude.exe` vs `claude`, same for Codex), `PATH`
 delimiter, the default shell (PowerShell vs the user's `$SHELL`), and the
-expected Python venv layout (`Scripts\python.exe` vs `bin/python`). Claude
+expected Python venv layout (`Scripts\python.exe` vs `bin/python`). Moving
+the folder (`relocate.js`) also handles the Mac venv layout (`home = …/bin`,
+`lib/pythonX.Y/site-packages`); `test/relocate.test.js` runs with native
+paths on both systems. Administrator mode, the user-level Hermes gateway
+helper, the VC++ runtime and the `.lnk` shortcut are Windows-only and skipped
+on a Mac. Claude
 Code and Codex's real `darwin-arm64`/`darwin-x64` binaries are genuine npm
 packages (`@anthropic-ai/claude-code-darwin-*`, `@openai/codex@<version>-darwin-*`)
 and `npm run bootstrap` fetches them the same way it fetches the Windows

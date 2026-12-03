@@ -6,10 +6,12 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
-  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, IS_WIN, MEDIA_VENV_BIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
+  CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, HYDRA_ROOT, IS_WIN, MEDIA_VENV_BIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
 } from './paths.js';
 import { readHydraSettings } from './settings.js';
+import { psQuote } from './relocate.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
 
 /**
@@ -207,6 +209,18 @@ export async function launchSpec(request, folder, options) {
       return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: request.model ?? options.hermesModel, perm, resume: request.resume ? request.session : undefined }), env);
     }
     case 'pwsh':
+      // "Build portable package…": the packager runs in this pane and writes
+      // into its folder; the shell stays open afterwards to read the result.
+      if (request.mode === 'portable') {
+        const bundled = path.join(RUNTIME_DIR, 'bin', IS_WIN ? 'node.exe' : 'node');
+        const node = existsSync(bundled) ? bundled : process.execPath;
+        if (node === process.execPath) env.ELECTRON_RUN_AS_NODE = '1';
+        env.HYDRA_ROOT = HYDRA_ROOT;
+        const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'portable.mjs');
+        if (IS_WIN) return { file: SHELL, args: ['-NoLogo', '-NoExit', '-Command', `& ${psQuote(node)} ${psQuote(script)} ${psQuote(folder)}`], env };
+        // macOS: run it, then stay in a login shell (zsh) like a plain shell pane.
+        return { file: SHELL, args: ['-l', '-c', `${shQuote(node)} ${shQuote(script)} ${shQuote(folder)}; exec ${shQuote(SHELL)} -l`], env };
+      }
       return { file: SHELL, args: IS_WIN ? ['-NoLogo'] : ['-l'], env };
     default:
       throw new Error(`Unknown agent: ${agentId}`);
@@ -245,4 +259,9 @@ function pwsh7() {
   // look in user-writable folders such as %LOCALAPPDATA%\Microsoft\WindowsApps.
   const programFiles = process.env.ProgramW6432 ?? process.env.ProgramFiles ?? 'C:\\Program Files';
   return ['7', '7-preview'].map((v) => path.join(programFiles, 'PowerShell', v, 'pwsh.exe')).find((exe) => existsSync(exe));
+}
+
+/** A POSIX shell single-quoted string. @param {string} s */
+function shQuote(s) {
+  return `'${s.replace(/'/g, "'\\''")}'`;
 }
