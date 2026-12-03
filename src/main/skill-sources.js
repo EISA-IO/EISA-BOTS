@@ -21,10 +21,8 @@ const KNOWN = /** @type {Record<string, string>} */ ({
   'ghost-editor': 'kurbaitaev/ghost-editor',
   impeccable: 'pbakaus/impeccable',
   'karpathy-guidelines': 'multica-ai/andrej-karpathy-skills',
-  'manim-video': 'browser-use/video-use',
   pptx: 'anthropics/skills',
   'stop-slop': 'hardikpandya/stop-slop',
-  'video-use': 'browser-use/video-use',
 });
 // All installed from taste-skill; its README lists where each one lives now.
 for (const name of [
