@@ -1,6 +1,6 @@
 {
   "name": "eisa-bots",
-  "version": "0.2.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Eisa Bots: up to 8 Claude Code, Codex and Hermes Agent terminals in one flexible tiled window.",
   "main": "src/main/main.js",

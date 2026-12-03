@@ -122,6 +122,8 @@ async function start() {
   app.state = payload.state;
   app.hermes = payload.hermes;
   app.maxTerminals = payload.maxTerminals;
+  byId('app-version').textContent = `v${payload.version}`;
+  byId('app-version').closest('.brand')?.setAttribute('title', `Eisa Bots v${payload.version}`);
 
   hydra.onData((id, data) => {
     const pane = app.byPty.get(id);
@@ -1121,8 +1123,8 @@ function bindChrome() {
     // A repo link opens GitHub in the browser; it must not also type the skill.
     if (/** @type {HTMLElement} */ (event.target).closest('a')) return;
     const group = /** @type {HTMLElement} */ (event.target).closest('li.group');
-    if (group instanceof HTMLElement && group.dataset.category && !ui.skillSearch.value.trim()) {
-      toggleCategory(group.dataset.category);
+    if (group instanceof HTMLElement && group.dataset.group && !ui.skillSearch.value.trim()) {
+      toggleGroup(group.dataset.group);
       return;
     }
     const item = /** @type {HTMLElement} */ (event.target).closest('li.skill');
@@ -1304,9 +1306,12 @@ function toggleDrawer(open = ui.drawer.hidden === true) {
   }
 }
 
-const OPEN_CATEGORIES_KEY = 'eisa.skills.openCategories';
-/** Drawer categories the user expanded; a search shows every match regardless. */
-const openCategories = new Set(/** @type {string[]} */ (readStored(OPEN_CATEGORIES_KEY, [])));
+const OPEN_GROUP_KEY = 'eisa.skills.openGroup';
+/**
+ * The drawer project the user expanded: one at a time, opening one closes
+ * the others. A search shows every match regardless.
+ */
+const openGroups = new Set(/** @type {string[]} */ (readStored(OPEN_GROUP_KEY, [])).slice(0, 1));
 let skillCursor = 0;
 
 /** @param {string} key @param {unknown} fallback */
@@ -1318,44 +1323,45 @@ function readStored(key, fallback) {
   }
 }
 
-/** Where a skill comes from, when that is not plain "built in for Claude". @param {Skill} s */
+/** Which terminal a skill runs in, when that is not plain Claude. @param {Skill} s */
 function skillOrigin(s) {
   if (s.agent === 'hermes') return 'Hermes';
   if (s.agent === 'codex') return 'Codex';
-  return s.source === 'bundled' ? '' : s.source;
+  return s.command ? 'command' : '';
 }
 
 function renderSkills() {
   const query = ui.skillSearch.value.trim().toLowerCase();
-  const shown = app.skills.filter((s) => !query || `${s.name} ${s.description} ${s.source} ${s.category}`.toLowerCase().includes(query));
-  // Main sends the skills sorted by category, GitHub ones first, so insertion order is display order.
+  const shown = app.skills.filter((s) => !query || `${s.name} ${s.description} ${s.source} ${s.group} ${s.repo ?? ''}`.toLowerCase().includes(query));
+  // Main sends the skills sorted by project, GitHub ones first, so insertion order is display order.
   /** @type {Map<string, Skill[]>} */
   const groups = new Map();
-  for (const skill of shown) groups.set(skill.category, [...(groups.get(skill.category) ?? []), skill]);
+  for (const skill of shown) groups.set(skill.group, [...(groups.get(skill.group) ?? []), skill]);
   skillCursor = 0;
-  ui.skillList.innerHTML = [...groups].map(([category, skills]) => {
-    const open = Boolean(query) || openCategories.has(category);
+  ui.skillList.innerHTML = [...groups].map(([group, skills]) => {
+    const open = Boolean(query) || openGroups.has(group);
+    const repo = skills.find((s) => s.repo)?.repo;
     return `
-    <li class="group ${open ? 'is-open' : ''}" data-category="${escapeHtml(category)}" title="${open ? 'Collapse' : 'Expand'}">
-      ${escapeHtml(category)} <span>${skills.length}</span></li>
+    <li class="group ${open ? 'is-open' : ''}${skills[0].featured ? ' is-featured' : ''}" data-group="${escapeHtml(group)}" title="${open ? 'Collapse' : 'Expand'}">
+      <strong>${escapeHtml(group)}</strong>
+      ${repo ? `<a href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noreferrer" title="Open github.com/${escapeHtml(repo)}">${escapeHtml(repo.split('/')[0])}</a>` : ''}
+      <span>${skills.length}</span></li>
     ${open ? skills.map((s) => `
-    <li class="skill${s.featured ? ' is-featured' : ''}" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}" title="${escapeHtml(s.description)}">
-      <code>${s.agent === 'codex' ? '$' : '/'}${escapeHtml(s.name)}</code>
+    <li class="skill" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}" title="${escapeHtml(s.description)}">
+      <code>${s.agent === 'codex' ? '$' : '/'}${escapeHtml(s.name)}</code>${skillOrigin(s) ? ` <em>${escapeHtml(skillOrigin(s))}</em>` : ''}
       <p>${escapeHtml(s.description)}</p>
-      <div class="skill-meta">${skillOrigin(s) ? `${escapeHtml(skillOrigin(s))} · ` : ''}${s.repo
-        ? `<a href="https://github.com/${escapeHtml(s.repo)}" target="_blank" rel="noreferrer" title="Open the project on GitHub">github.com/${escapeHtml(s.repo)}</a>`
-        : '<span title="Written for Hydra / Eisa Bots; no public repo recorded">local</span>'}</div>
     </li>`).join('') : ''}`;
   }).join('') || '<li class="none">No skill matches.</li>';
   markSkillCursor();
 }
 
-/** @param {string} category */
-function toggleCategory(category) {
-  if (openCategories.has(category)) openCategories.delete(category);
-  else openCategories.add(category);
+/** Opens one project, closing any other (or closes it when it is open). @param {string} group */
+function toggleGroup(group) {
+  const wasOpen = openGroups.has(group);
+  openGroups.clear();
+  if (!wasOpen) openGroups.add(group);
   try {
-    localStorage.setItem(OPEN_CATEGORIES_KEY, JSON.stringify([...openCategories]));
+    localStorage.setItem(OPEN_GROUP_KEY, JSON.stringify([...openGroups]));
   } catch {
     // Remembering is a convenience; the drawer works without it.
   }

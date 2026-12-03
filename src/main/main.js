@@ -299,6 +299,7 @@ function registerIpc() {
     hermes: await hermesStatus(),
     state,
     maxTerminals: MAX_TERMINALS,
+    version: app.getVersion(),
     // Terminals still running from before a window reload, with the layout
     // this run last saved, so the page can take them back over.
     live: host.ids().flatMap((id) => {

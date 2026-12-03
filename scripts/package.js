@@ -7,7 +7,7 @@
 //   npm run package
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -35,7 +35,7 @@ for (const file of readdirSync(locales)) {
 mkdirSync(app, { recursive: true });
 for (const item of ['src', 'assets']) cpSync(path.join(lite, item), path.join(app, item), { recursive: true });
 writeFileSync(path.join(app, 'package.json'), JSON.stringify({
-  name: 'eisa-bots', productName: 'Eisa Bots', version: '0.2.0', main: 'src/main/main.js', type: 'module',
+  name: 'eisa-bots', productName: 'Eisa Bots', version: JSON.parse(readFileSync(path.join(lite, 'package.json'), 'utf8')).version, main: 'src/main/main.js', type: 'module',
 }, null, 2));
 
 /** Copies selected entries of a package; missing optional entries are skipped. */

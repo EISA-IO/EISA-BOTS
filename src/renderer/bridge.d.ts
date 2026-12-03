@@ -39,11 +39,13 @@ export interface Skill {
   description: string;
   agent: 'claude' | 'codex' | 'hermes';
   source: string;
-  /** Drawer section, e.g. "Frontend & Design"; the list comes sorted by it. */
-  category: string;
+  /** Drawer section: the project it came from, e.g. "hyperframes"; the list comes sorted by it. */
+  group: string;
+  /** A Claude plugin's own slash command rather than a skill. */
+  command?: boolean;
   /** GitHub owner/repo it was installed from, when recorded. */
   repo?: string;
-  /** Added from a GitHub repo (not Eisa Bots' own or Hermes' built-ins); sorted first in its section. */
+  /** Added from a GitHub repo (not Eisa Bots' own or Hermes' built-ins); its project is listed first. */
   featured: boolean;
 }
 
@@ -117,6 +119,8 @@ export interface InitPayload {
   hermes: HermesStatus;
   state: LiteState;
   maxTerminals: number;
+  /** The app version (package.json), shown in the top bar. */
+  version: string;
   /** Terminals still running from before this page loaded (the window was reloaded after a crash). */
   live: { id: number; launch: SpawnRequest; headroom: boolean }[];
   /** What this app run last saved; the layout to rebuild around live terminals. */

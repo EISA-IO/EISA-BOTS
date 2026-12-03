@@ -9,7 +9,6 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, HERMES_HOME } from './paths.js';
-import { CATEGORIES, categorize } from './skill-categories.js';
 import { githubRepo, marketplaceRepos, sourceResolver } from './skill-sources.js';
 
 /**
@@ -21,27 +20,61 @@ import { githubRepo, marketplaceRepos, sourceResolver } from './skill-sources.js
  * @property {boolean} [command]   True for a plugin's own slash command (commands/*.md),
  *                                 invoked bare (e.g. "/hunt"), not namespaced to its plugin
  *                                 the way a skill is.
- * @property {string} category     Drawer section (see skill-categories.js).
+ * @property {string} group        Drawer section: the project it came from, e.g. "hyperframes".
  * @property {string} [repo]       GitHub owner/repo it was installed from, when recorded.
  * @property {boolean} featured    Installed from someone's GitHub repo (not Eisa Bots' own
- *                                 skills, not Hermes' built-ins); listed first in its section.
+ *                                 skills, not Hermes' built-ins); its project is listed first.
  */
 
-/** @typedef {Omit<Skill, 'category' | 'featured'>} RawSkill */
+/** @typedef {Omit<Skill, 'group' | 'featured'>} RawSkill */
 
 /** Repos whose skills ship with the app itself rather than being added from GitHub. */
 const BUILT_IN_REPOS = new Set(['EISA-IO/EISA-BOTS', 'NousResearch/hermes-agent']);
 
-/** @returns {Skill[]} Sorted by category (in CATEGORIES order), GitHub skills first, then name. */
+const EISA_GROUP = 'Eisa Bots';
+const HERMES_GROUP = 'Hermes Agent';
+const OTHER_GROUP = 'Other';
+
+/**
+ * The drawer section: the project a skill came from. One GitHub repo is one
+ * section, whether its skills arrived as a Claude plugin, a plain skill
+ * folder or a Hermes skill (hyperframes, claude-mem, caveman, ...).
+ * @param {RawSkill & { repo?: string }} skill
+ */
+function groupOf(skill) {
+  if (skill.repo === 'NousResearch/hermes-agent') return HERMES_GROUP;
+  if (skill.repo === 'EISA-IO/EISA-BOTS' || (!skill.repo && skill.source === 'bundled')) return EISA_GROUP;
+  if (skill.repo) {
+    const [owner, name] = skill.repo.split('/');
+    // anthropics/skills reads better as "anthropics skills" than "skills".
+    return name.toLowerCase() === 'skills' ? `${owner} skills` : name;
+  }
+  if (!['bundled', 'codex', 'agents', 'hermes'].includes(skill.source)) return skill.source;
+  return OTHER_GROUP;
+}
+
+/**
+ * @returns {Skill[]} Grouped by project: projects added from GitHub first (by
+ * name), then Eisa Bots' own skills, Hermes' built-ins and the rest; skills
+ * by name within each.
+ */
 export function listSkills() {
-  const rank = (/** @type {string} */ category) => CATEGORIES.indexOf(category);
   const repoOf = sourceResolver();
-  return collectSkills()
-    .map((skill) => {
-      const repo = skill.repo ?? repoOf(skill.name, skill.agent);
-      return { ...skill, category: categorize(skill), repo, featured: !!repo && !BUILT_IN_REPOS.has(repo) };
-    })
-    .sort((a, b) => rank(a.category) - rank(b.category) || Number(b.featured) - Number(a.featured) || a.name.localeCompare(b.name));
+  const tail = [EISA_GROUP, HERMES_GROUP, OTHER_GROUP];
+  const rank = (/** @type {string} */ group) => tail.indexOf(group);
+  const skills = collectSkills().map((raw) => {
+    const repo = raw.repo ?? repoOf(raw.name, raw.agent);
+    const skill = { ...raw, repo };
+    return { ...skill, group: groupOf(skill), featured: !!repo && !BUILT_IN_REPOS.has(repo) };
+  });
+  // A project installed both as plain skill folders and as a Claude plugin
+  // (hyperframes) lists the same skill twice: keep the bare /name one.
+  const bare = (/** @type {Skill} */ s) => s.name.slice(s.name.lastIndexOf(':') + 1);
+  const plain = new Set(skills.filter((s) => !s.name.includes(':')).map((s) => `${s.group}|${s.agent}|${s.name}`));
+  return skills
+    .filter((s) => !s.name.includes(':') || !plain.has(`${s.group}|${s.agent}|${bare(s)}`))
+    .sort((a, b) => rank(a.group) - rank(b.group) || a.group.localeCompare(b.group, undefined, { sensitivity: 'base' })
+      || bare(a).localeCompare(bare(b)) || a.agent.localeCompare(b.agent));
 }
 
 /** @returns {RawSkill[]} */

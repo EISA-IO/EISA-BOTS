@@ -26,12 +26,6 @@ const KNOWN = /** @type {Record<string, string>} */ ({
   'stop-slop': 'hardikpandya/stop-slop',
   'video-use': 'browser-use/video-use',
 });
-for (const name of [
-  'n8n-agents', 'n8n-binary-and-data', 'n8n-code-javascript', 'n8n-code-python', 'n8n-code-tool',
-  'n8n-error-handling', 'n8n-expression-syntax', 'n8n-mcp-tools-expert', 'n8n-multi-instance',
-  'n8n-node-configuration', 'n8n-self-hosting', 'n8n-subworkflows', 'n8n-validation-expert',
-  'n8n-workflow-patterns', 'using-n8n-mcp-skills',
-]) KNOWN[name] = 'czlonkowski/n8n-skills';
 // All installed from taste-skill; its README lists where each one lives now.
 for (const name of [
   'brandkit', 'design-taste-frontend', 'design-taste-frontend-v1', 'full-output-enforcement', 'gpt-taste',

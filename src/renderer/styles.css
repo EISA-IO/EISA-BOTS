@@ -101,6 +101,11 @@ kbd {
 }
 .brand img { width: 22px; height: 22px; display: block; }
 .brand b { font-weight: 400; color: var(--accent); margin-left: 1px; }
+.brand .version {
+  margin-left: 2px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px;
+  font: 500 11px var(--mono); letter-spacing: 0; color: var(--muted);
+}
+.brand .version:empty { display: none; }
 
 .folder {
   display: flex;
@@ -464,7 +469,7 @@ kbd {
   position: sticky;
   top: 0;
   display: flex;
-  justify-content: space-between;
+  align-items: baseline;
   padding: 10px 8px 4px;
   font: 600 10.5px var(--mono);
   letter-spacing: 0.06em;
@@ -477,11 +482,11 @@ kbd {
 #skill-list .group::before { content: '▸'; margin-right: 6px; transition: transform 0.12s; }
 #skill-list .group.is-open::before { transform: rotate(90deg); }
 #skill-list .group:hover { color: var(--text); }
+#skill-list .group strong { font-weight: 600; text-transform: none; letter-spacing: 0; font-size: 12px; }
+#skill-list .group a { margin-left: 8px; color: var(--faint); text-decoration: none; text-transform: none; letter-spacing: 0; font-weight: 400; }
+#skill-list .group a:hover { color: var(--accent); text-decoration: underline; }
 #skill-list .group span { margin-left: auto; color: var(--faint); }
-#skill-list .skill-meta { margin-top: 3px; font: 10.5px var(--mono); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#skill-list .skill-meta a { color: var(--muted); text-decoration: none; }
-#skill-list .skill-meta a:hover { color: var(--accent); text-decoration: underline; }
-#skill-list .skill.is-featured .skill-meta a { color: var(--accent); }
+#skill-list .skill em { margin-left: 6px; font: normal 10.5px var(--mono); color: var(--faint); }
 #skill-list .skill { padding: 7px 8px; border-radius: 6px; cursor: pointer; }
 #skill-list .skill:hover, #skill-list .skill.is-active { background: var(--surface-2); }
 #skill-list .skill.is-active { box-shadow: inset 2px 0 0 var(--accent); }
