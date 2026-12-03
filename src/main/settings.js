@@ -5,7 +5,7 @@
 //  - data/eisa-bots.json holds what only Eisa Bots cares about (folders,
 //    layout, the Hermes model).
 
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { closeSync, fsyncSync, openSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { SETTINGS_FILE, LITE_STATE_FILE, LEGACY_STATE_FILE, HYDRA_ROOT } from './paths.js';
 
 /** OpenRouter model every new Hermes terminal starts on until the user picks another. */
@@ -81,6 +81,14 @@ export function writeLiteState(state) {
  */
 export function atomicWrite(file, text) {
   const temp = `${file}.tmp`;
-  writeFileSync(temp, text, 'utf8');
+  // Flush before the rename: after a power cut, an unflushed temp file can
+  // be renamed over the good copy and come back empty.
+  const fd = openSync(temp, 'w');
+  try {
+    writeFileSync(fd, text, 'utf8');
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
   renameSync(temp, file);
 }

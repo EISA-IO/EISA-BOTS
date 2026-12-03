@@ -243,7 +243,7 @@ log('4/11 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
       if (!existsSync(gcc)) {
         console.log('  Fetching portable GCC (w64devkit) + CMake...');
         mkdirSync(toolchain, { recursive: true });
-        await download('https://github.com/skeeto/w64devkit/releases/latest/download/w64devkit-x64-2.11.0.7z.exe', path.join(toolchain, 'w64devkit.exe'));
+        await download('https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe', path.join(toolchain, 'w64devkit.exe'));
         run(path.join(toolchain, 'w64devkit.exe'), ['-y', `-o${path.join(toolchain, 'w64devkit')}`]);
         await download('https://github.com/Kitware/CMake/releases/download/v4.5.1/cmake-4.5.1-windows-x86_64.zip', path.join(toolchain, 'cmake.zip'));
         extractTar(path.join(toolchain, 'cmake.zip'), toolchain);

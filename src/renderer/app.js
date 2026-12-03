@@ -195,8 +195,15 @@ async function spawn(agentId, where, hermes = {}) {
   await startProcess(pane);
 }
 
+/** Panes whose process is starting. An exited pane stays "exited" until the
+ * spawn returns (seconds for Claude while Headroom comes up), so repeated
+ * Enter presses would otherwise start one orphaned process each. */
+const starting = new Set();
+
 /** @param {Pane} pane */
 async function startProcess(pane) {
+  if (starting.has(pane.id)) return;
+  starting.add(pane.id);
   try {
     const result = await hydra.spawn({ ...pane.launch, ...pane.estimateSize() });
     if (!app.panes.has(pane.id)) {
@@ -209,6 +216,8 @@ async function startProcess(pane) {
   } catch (error) {
     pane.exited(-1);
     toast(String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': /, ''));
+  } finally {
+    starting.delete(pane.id);
   }
   renderChrome();
 }
@@ -789,7 +798,10 @@ function bindChrome() {
 }
 
 async function toggleHeadroom() {
-  const turnOn = !app.tools.find((t) => t.id === 'headroom')?.on;
+  // A proxy stuck "starting" (it crashed, or the port is taken) must be
+  // switchable off too, not retried forever.
+  const headroom = app.tools.find((t) => t.id === 'headroom');
+  const turnOn = !(headroom?.on || headroom?.pending);
   ui.powerList.querySelector('[data-act="headroom"]')?.classList.add('is-pending');
   app.tools = await hydra.setHeadroom(turnOn);
   renderTools();
@@ -893,8 +905,8 @@ function renderPowerList() {
     const s = app.savings.find((row) => row.id === t.id);
     const state = t.on ? 'Active' : t.pending ? 'Starting…' : t.version ? 'Off' : 'Not installed';
     const toggle = t.id === 'headroom' && t.version
-      ? `<button class="switch ${t.on ? 'is-on' : ''}" data-act="headroom" role="switch" aria-checked="${t.on}"
-           title="Turn Headroom ${t.on ? 'off' : 'on'}"><i></i></button>`
+      ? `<button class="switch ${t.on ? 'is-on' : ''}" data-act="headroom" role="switch" aria-checked="${t.on || Boolean(t.pending)}"
+           title="Turn Headroom ${t.on || t.pending ? 'off' : 'on'}"><i></i></button>`
       : '';
     let numbers = '';
     if (s && s.saved === null) numbers = '<div class="pw-saved is-muted">savings not measured</div>';

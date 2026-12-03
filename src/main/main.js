@@ -18,6 +18,9 @@ import { ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } fr
 
 const ORIGIN = 'app://eisa';
 const BACKGROUND = '#0b0d10';
+// A model id goes on the agent's command line after --model; a leading "-"
+// would be read as another flag.
+const MODEL_ID = /^(?!-)[\w.:/~@-]{1,160}$/;
 
 // Chromium's profile (cache, local storage, crash dumps) stays in the
 // portable folder instead of %APPDATA%, like the rest of Hydra's state.
@@ -203,7 +206,7 @@ function registerIpc() {
   handle('hermes:status', () => hermesStatus());
   handle('hermes:models', () => openRouterModels());
   handle('hermes:setModel', async (/** @type {string} */ model) => {
-    if (typeof model !== 'string' || !/^[\w.:/~@-]{1,160}$/.test(model)) throw new Error('Not a model id.');
+    if (typeof model !== 'string' || !MODEL_ID.test(model)) throw new Error('Not a model id.');
     state = { ...state, hermesModel: model };
     writeLiteState(state);
     // New Bots and the primary bot's gateway read the model from Hermes' config.
@@ -225,7 +228,7 @@ function registerIpc() {
     const folder = state.folder;
     if (!existsSync(folder)) throw new Error(`Working folder no longer exists: ${folder}. Pick another one.`);
     const model = request.model === undefined ? undefined : String(request.model);
-    if (model !== undefined && !/^[\w.:/~@-]{1,160}$/.test(model)) throw new Error('Not a model id.');
+    if (model !== undefined && !MODEL_ID.test(model)) throw new Error('Not a model id.');
     const headroomUrl = request.agent === 'claude' ? await ensureHeadroom() : undefined;
     const spec = await launchSpec(
       { agent: request.agent, mode: request.mode, profile: request.profile, model },
@@ -263,7 +266,11 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  Menu.setApplicationMenu(null);
+  // No menu bar on Windows. A Mac needs the app and Edit menus: without them
+  // Cmd+C / Cmd+V / Cmd+Q do nothing, in the terminals and in every text box.
+  Menu.setApplicationMenu(process.platform === 'darwin'
+    ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }])
+    : null);
   // The page needs no browser permissions (clipboard goes through IPC).
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
@@ -278,7 +285,14 @@ app.whenReady().then(() => {
   }
 });
 
-app.on('before-quit', () => {
+app.on('before-quit', (event) => {
+  // Cmd+Q and the Dock's Quit arrive here first, not at the window's close
+  // event; they must ask the same question before ending every session.
+  if (!quitting && win) {
+    event.preventDefault();
+    void confirmClose();
+    return;
+  }
   quitting = true;
   host.killAll();
   stopHeadroom();

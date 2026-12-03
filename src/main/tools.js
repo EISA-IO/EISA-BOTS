@@ -130,7 +130,9 @@ export async function ensureHeadroom() {
 /** Stops the proxy only if Lite started it; a proxy owned by Hydra stays. */
 export function stopHeadroom() {
   if (headroomChild?.pid && headroomChild.exitCode === null) {
-    execFile('taskkill', ['/PID', String(headroomChild.pid), '/T', '/F'], () => {});
+    // taskkill is Windows-only; elsewhere the child would outlive the app.
+    if (IS_WIN) execFile('taskkill', ['/PID', String(headroomChild.pid), '/T', '/F'], () => {});
+    else headroomChild.kill('SIGTERM');
   }
   headroomChild = undefined;
 }
@@ -249,12 +251,18 @@ function headroomPython() {
 function repointVenv() {
   const pythonExe = IS_WIN ? 'python.exe' : 'python3';
   const cfg = path.join(HEADROOM_VENV, 'pyvenv.cfg');
-  const text = readFileSync(cfg, 'utf8');
-  const home = /^home\s*=\s*(.+)$/m.exec(text)?.[1].trim();
-  if (home && existsSync(path.join(home, pythonExe))) return;
-  const pythons = path.join(UV_DIR, 'python');
-  const base = readdirSync(pythons).find((name) => existsSync(path.join(pythons, name, pythonExe)));
-  if (base) writeFileSync(cfg, text.replace(/^home\s*=.*$/m, `home = ${path.join(pythons, base)}`));
+  // A missing pyvenv.cfg or data/uv/python must not throw: toolStatus() feeds
+  // app:init, and one throw there leaves the whole window empty.
+  try {
+    const text = readFileSync(cfg, 'utf8');
+    const home = /^home\s*=\s*(.+)$/m.exec(text)?.[1].trim();
+    if (home && existsSync(path.join(home, pythonExe))) return;
+    const pythons = path.join(UV_DIR, 'python');
+    const base = readdirSync(pythons).find((name) => existsSync(path.join(pythons, name, pythonExe)));
+    if (base) writeFileSync(cfg, text.replace(/^home\s*=.*$/m, `home = ${path.join(pythons, base)}`));
+  } catch {
+    // Headroom then fails its version probe and shows as not installed.
+  }
 }
 
 /** @type {Map<string, string | undefined>} Versions only change on reinstall; probe each binary once. */
