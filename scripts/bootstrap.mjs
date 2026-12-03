@@ -261,6 +261,9 @@ log('4/12 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
       // build that doesn't depend on fragile link-time OpenMP detection.
       run(cmake, ['-B', 'build', '-G', 'MinGW Makefiles', '-DCMAKE_BUILD_TYPE=Release', '-DWHISPER_SDL2=OFF', '-DGGML_OPENMP=OFF'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
       run(cmake, ['--build', 'build', '--config', 'Release', '--target', 'whisper-cli', '-j'], { cwd: whisperDir, env: { ...process.env, PATH: envPath } });
+      // whisper-cli.exe links only Windows' own DLLs, so the ~900 MB compiler
+      // is not needed to run it; a rebuild fetches it again.
+      if (existsSync(cliOut)) rmSync(toolchain, { recursive: true, force: true });
     } else {
       // macOS ships clang via Xcode Command Line Tools (`xcode-select --install`
       // if missing) and cmake via `brew install cmake`: whisper.cpp's own
@@ -381,7 +384,7 @@ log('6/12 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store
 }
 
 // ---------------------------------------------------------------------------
-log('7/12 Eisa Bots\' own skills and command shims');
+log('7/12 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
 {
   const bundled = path.join(LITE, 'bundled');
   cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
@@ -395,6 +398,17 @@ log('7/12 Eisa Bots\' own skills and command shims');
     if (!IS_WIN && entry.isFile()) chmodSync(dest, 0o755);
   }
   ensureSeoCmdShim(path.join(DATA, '.claude'));
+  // Next.js SaaS stack: the playbook skill for Codex too (it reads
+  // ~/.agents/skills), and the always-on stack rules in CLAUDE.md and
+  // Codex's AGENTS.md, kept between markers so a rerun replaces, not repeats.
+  cpSync(path.join(bundled, 'skills', 'nextjs-saas-stack'), path.join(DATA, '.agents', 'skills', 'nextjs-saas-stack'), { recursive: true });
+  const rules = readFileSync(path.join(bundled, 'rules', 'nextjs-saas-stack.md'), 'utf8').replace(/\r\n/g, '\n').trimEnd();
+  for (const file of [path.join(DATA, '.claude', 'CLAUDE.md'), path.join(DATA, '.codex', 'AGENTS.md')]) {
+    mkdirSync(path.dirname(file), { recursive: true });
+    const text = existsSync(file) ? readFileSync(file, 'utf8').replace(/\r\n/g, '\n') : '';
+    const block = /<!-- hydra-nextjs-saas-stack:begin -->[\s\S]*?<!-- hydra-nextjs-saas-stack:end -->/;
+    writeFileSync(file, block.test(text) ? text.replace(block, () => rules) : `${text.trimEnd()}${text.trim() ? '\n\n' : ''}${rules}\n`);
+  }
   // The `cbh` shim runs Claude-BugHunter's pure-Python CLI from a copy of the
   // installed plugin's package, so it survives the plugin updating or moving.
   try {

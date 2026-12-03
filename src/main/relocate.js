@@ -15,7 +15,7 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, DATA_DIR, HERMES_DIR, HERMES_HOME, HEADROOM_VENV, HYDRA_ROOT, IS_WIN, LITE_STATE_FILE, MEDIA_VENV, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
 
@@ -42,12 +42,13 @@ export function repairMovedFolder() {
     let files = 0;
     if (previous && !samePath(previous, HYDRA_ROOT)) {
       /** @type {[string, string][]} */
-      const pairs = [[previous, HYDRA_ROOT]];
+      const pairs = [[bare(previous), bare(HYDRA_ROOT)]];
       const keys = moveHermesInstall(previous);
       if (keys) pairs.push(keys);
       dropGatewayRecords();
       repointShortcut();
-      for (const file of new Set([...filesToRepair(), ...scanForOldRoot(previous)])) {
+      repointLinks(previous);
+      for (const file of new Set([...filesToRepair(), ...scanForOldRoot(bare(previous))])) {
         // One locked or read-only file must not stop the rest, nor keep the
         // new root from being recorded.
         try {
@@ -212,8 +213,8 @@ const SCAN_SKIP = new Set(['node_modules', '.git', '__pycache__', 'projects', 'f
  * @param {string} previous
  */
 export function scanForOldRoot(previous) {
-  const needles = [previous.replace(/\//g, '\\'), previous.replace(/\\/g, '/'), previous.replace(/[\\/]/g, '\\\\')]
-    .map((n) => Buffer.from(n.toLowerCase(), 'latin1'));
+  // With a separator after it, like rewrite(): a drive root "E:" alone would match "type:".
+  const needles = spellingPairs([[previous, previous]]).filter(([, , boundary]) => !boundary).map(([n]) => n.toLowerCase());
   /** @type {string[]} */
   const found = [];
   /** @param {string} dir @param {number} depth */
@@ -236,7 +237,8 @@ export function scanForOldRoot(previous) {
         if (statSync(full).size > 1024 * 1024) continue;
         const bytes = readFileSync(full);
         if (bytes.indexOf(0) !== -1) continue; // binary
-        const lower = Buffer.from(bytes.toString('latin1').toLowerCase(), 'latin1');
+        // UTF-8, as rewrite() reads it, so a root like C:\Users\José matches.
+        const lower = bytes.toString('utf8').toLowerCase();
         if (needles.some((n) => lower.includes(n))) found.push(full);
       } catch {
         // Unreadable: skip.
@@ -260,25 +262,80 @@ function rewrite(file, pairs) {
   // Not UTF-8 (an ANSI .cmd with accented paths): decoding replaced bytes, and
   // writing it back would corrupt them. Leave it alone.
   if (text.includes('\uFFFD')) return false;
-  const fwd = (/** @type {string} */ p) => p.replace(/\\/g, '/');
-  const spellings = pairs.flatMap(([from, to]) => [
-    [from.replace(/\//g, '\\'), to.replace(/\//g, '\\')],
-    [fwd(from), fwd(to)],
-    [from.replace(/[\\/]/g, '\\\\'), to.replace(/[\\/]/g, '\\\\')],
-  ]);
   let next = text;
-  for (const [a, b] of spellings) next = replaceAllInsensitive(next, a, b);
+  for (const [a, b, boundary] of spellingPairs(pairs)) next = replaceAllInsensitive(next, a, b, boundary);
   if (next === text) return false;
   writeFileSync(file, next);
   return true;
 }
 
-/** @param {string} text @param {string} find @param {string} replacement */
-function replaceAllInsensitive(text, find, replacement) {
+/**
+ * Each [old, new] in every spelling, old path followed by its separator, so
+ * a drive root ("E:") is never matched without one. JSON-escaped first: the
+ * native "E:\" is a prefix of the escaped "E:\\". Last, the bare path at the
+ * end of a string (followed by a quote, ";" or the line end).
+ * @param {[string, string][]} pairs
+ * @returns {[string, string, boolean][]}  [find, replacement, needs a boundary after]
+ */
+function spellingPairs(pairs) {
+  const native = (/** @type {string} */ p) => p.replace(/\//g, '\\');
+  const fwd = (/** @type {string} */ p) => p.replace(/\\/g, '/');
+  const json = (/** @type {string} */ p) => p.replace(/[\\/]/g, '\\\\');
+  /** @type {[string, string, boolean][]} */
+  const out = [];
+  for (const [from, to] of pairs) {
+    out.push([`${json(from)}\\\\`, `${json(to)}\\\\`, false]);
+    out.push([`${native(from)}\\`, `${native(to)}\\`, false]);
+    out.push([`${fwd(from)}/`, `${fwd(to)}/`, false]);
+  }
+  for (const [from, to] of pairs) {
+    out.push([json(from), json(to), true], [native(from), native(to), true], [fwd(from), fwd(to), true]);
+  }
+  return out;
+}
+
+/** @param {string} text @param {string} find @param {string} replacement @param {boolean} boundary */
+function replaceAllInsensitive(text, find, replacement, boundary) {
   if (!find) return text;
   const escaped = find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Only whole path prefixes: G:\hydra-v5 must not match G:\hydra-v5-old.
-  return text.replace(new RegExp(`${escaped}(?=[\\\\/"'\\s;]|$)`, 'gim'), () => replacement);
+  // A bare path must end there: G:\hydra-v5 must not match G:\hydra-v5-old
+  // or "G:\hydra-v5 - Copy".
+  return text.replace(new RegExp(`${escaped}${boundary ? `(?=["';]|$)` : ''}`, 'gim'), () => replacement);
+}
+
+/** A root without its trailing separator: "E:\\" becomes "E:", "/Volumes/X/" "/Volumes/X". @param {string} p */
+function bare(p) {
+  return p.replace(/[\\/]+$/, '') || p;
+}
+
+/**
+ * macOS: venv interpreters (bin/python and friends) are absolute symlinks to
+ * the base Python, which a copy keeps pointing into the old folder. Re-create
+ * every link under a venv's bin/ whose target is inside the old root.
+ * @param {string} previous
+ */
+function repointLinks(previous) {
+  if (IS_WIN) return;
+  const old = bare(previous);
+  const venvs = [
+    ...filesToRepair().filter((f) => path.basename(f) === 'pyvenv.cfg').map((f) => path.dirname(f)),
+    ...list(path.join(DATA_DIR, 'venvs')).map((v) => path.join(DATA_DIR, 'venvs', v)),
+    ...list(path.join(DATA_DIR, 'uv', 'tools')).map((t) => path.join(DATA_DIR, 'uv', 'tools', t)),
+  ];
+  for (const bin of new Set(venvs.map((v) => path.join(v, 'bin')))) {
+    for (const name of list(bin)) {
+      const link = path.join(bin, name);
+      try {
+        if (!lstatSync(link).isSymbolicLink()) continue;
+        const target = readlinkSync(link);
+        if (!target.startsWith(old + path.sep)) continue;
+        unlinkSync(link);
+        symlinkSync(bare(HYDRA_ROOT) + target.slice(old.length), link);
+      } catch {
+        // That interpreter keeps the old target; the rest are fixed.
+      }
+    }
+  }
 }
 
 /** @param {string} a @param {string} b */

@@ -32,7 +32,8 @@ if (!IS_WIN && !IS_MAC) {
   console.error('The portable package is built on Windows or macOS.');
   process.exit(2);
 }
-if (dest.toLowerCase().startsWith(HYDRA_ROOT.toLowerCase() + path.sep)) {
+const inside = path.relative(HYDRA_ROOT, dest);
+if (inside === '' || (!inside.startsWith('..') && !path.isAbsolute(inside))) {
   console.error(`Pick a destination outside the Hydra folder (${HYDRA_ROOT}).`);
   process.exit(2);
 }
@@ -53,19 +54,22 @@ const step = (/** @type {string} */ text) => console.log(`\n\u001b[36m== ${text}
  * @param {string} to
  * @param {string[]} [skipDirs]  Names of top-level folders inside `from`.
  * @param {string[]} [skipFiles]  File names or wildcard patterns, at any depth.
+ * @param {string[]} [skipAnywhere]  Folder names skipped at any depth.
  */
-function copyDir(from, to, skipDirs = [], skipFiles = []) {
+function copyDir(from, to, skipDirs = [], skipFiles = [], skipAnywhere = []) {
   if (!existsSync(from)) return;
   let result;
   if (IS_WIN) {
     const args = [from, to, '/E', '/MT:16', '/R:1', '/W:1', '/NFL', '/NDL', '/NJH', '/NP', '/XJ'];
-    if (skipDirs.length) args.push('/XD', ...skipDirs.map((d) => path.join(from, d)));
+    // /XD: a full path is that folder only; a bare name matches at any depth.
+    if (skipDirs.length || skipAnywhere.length) args.push('/XD', ...skipDirs.map((d) => path.join(from, d)), ...skipAnywhere);
     if (skipFiles.length) args.push('/XF', ...skipFiles);
     result = spawnSync(path.join(SYSTEM32, 'robocopy.exe'), args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
     if ((result.status ?? 16) >= 8) throw new Error(`robocopy failed (${result.status}) for ${from}`);
   } else {
     mkdirSync(to, { recursive: true });
-    const args = ['-a', '--stats', ...skipDirs.map((d) => `--exclude=/${d}/`), ...skipFiles.map((f) => `--exclude=${f}`), `${from}/`, `${to}/`];
+    const args = ['-a', '--stats', ...skipDirs.map((d) => `--exclude=/${d}/`), ...skipAnywhere.map((d) => `--exclude=${d}/`),
+      ...skipFiles.map((f) => `--exclude=${f}`), `${from}/`, `${to}/`];
     result = spawnSync('/usr/bin/rsync', args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' });
     if (result.status !== 0) throw new Error(`rsync failed (${result.status}) for ${from}`);
   }
@@ -95,29 +99,43 @@ mkdirSync(stage, { recursive: true });
 step('App');
 if (IS_WIN) {
   copyDir(fromRoot('Eisa-Bots'), toStage('Eisa-Bots'), [], ['*.log']);
-  for (const file of ['Eisa-Bots.cmd', 'Eisa Bots.lnk']) copyIfThere(fromRoot(file), toStage(file));
+  // Not "Eisa Bots.lnk": it points into this install until the package has started once.
+  copyIfThere(fromRoot('Eisa-Bots.cmd'), toStage('Eisa-Bots.cmd'));
 } else {
   copyDir(fromRoot('Eisa-Bots-mac'), toStage('Eisa-Bots-mac'), [], ['*.log', '.DS_Store']);
 }
 
 step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, design and video tools');
+// Left out: the other OS's Claude/Codex binaries, old agent backups and agents
+// Eisa never starts, and the video editor's build-only parts (the compiler
+// toolchain: whisper-cli is a static binary; source checkouts nothing runs).
+const RUNTIME_SKIP = /** @type {Record<string, { dirs?: string[], files?: string[], anywhere?: string[] }>} */ ({
+  agents: IS_WIN
+    ? { dirs: ['crush'], files: ['claude'], anywhere: ['claude-backup-*', 'aarch64-apple-darwin', 'x86_64-apple-darwin'] }
+    : { dirs: ['crush'], files: ['*.exe'], anywhere: ['claude-backup-*', 'x86_64-pc-windows-msvc'] },
+  'video-editor': { dirs: ['toolchain', 'ffmpeg-src', 'remotion-src', 'hyperframes-src'] },
+});
 for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'design-tools', 'video-editor', 'tools', 'skills']) {
-  copyDir(path.join(RUNTIME_DIR, dir), toStage(path.join('runtime', dir)), [], ['.DS_Store']);
+  const skip = RUNTIME_SKIP[dir] ?? {};
+  copyDir(path.join(RUNTIME_DIR, dir), toStage(path.join('runtime', dir)), skip.dirs, ['.DS_Store', ...(skip.files ?? [])], skip.anywhere);
 }
 
 step('Config, skills, plugins, logins and Python environments');
 const D = (/** @type {string} */ rel) => path.join(DATA_DIR, rel);
 copyDir(D('.claude'), toStage('data/.claude'),
-  ['projects', 'file-history', 'shell-snapshots', 'backups', 'debug', 'todos', 'statsig', 'paste-cache', 'jobs', 'telemetry'],
-  ['history.jsonl', '*.bak']);
-copyDir(D('.codex'), toStage('data/.codex'), ['sessions', 'archived_sessions', 'log', 'cache'], ['history.jsonl']);
-copyDir(D('eisa-hermes'), toStage('data/eisa-hermes'),
-  ['logs', 'cache', 'audio_cache', 'image_cache', 'sessions', 'pending_messages', 'tui-pending-inputs', 'telemetry'],
-  ['gateway_state.json', 'gateway.pid', 'gateway.lock', '*.log']);
-for (const dir of ['.agents', '.config', '.local', '.headroom', '.hyperframes', '.impeccable', '.agent-browser', '.bun', 'bin', 'venvs', 'claude-seo',
+  ['projects', 'file-history', 'shell-snapshots', 'backups', 'debug', 'todos', 'statsig', 'paste-cache', 'jobs', 'telemetry', 'uploads'],
+  ['history.jsonl', '.caveman-history.jsonl', '*.bak']);
+copyDir(D('.codex'), toStage('data/.codex'), ['sessions', 'archived_sessions', 'log', 'cache', 'tmp'],
+  ['history.jsonl', 'thread_history_*.sqlite*', 'state_*.sqlite*', 'logs_*.sqlite*', 'goals_*.sqlite*', '*.log']);
+// Each bot (profiles/<bot>/) keeps its own sessions, logs and state.db, so
+// these are skipped at every depth.
+copyDir(D('eisa-hermes'), toStage('data/eisa-hermes'), ['.deleted'],
+  ['gateway_state.json', 'gateway.pid', 'gateway.lock', '*.log', 'state.db', 'state.db-*', '.hermes_history', 'projects.db', '*.lock'],
+  ['logs', 'cache', 'audio_cache', 'image_cache', 'sessions', 'pending_messages', 'tui-pending-inputs', 'telemetry', 'backups', 'appdata']);
+for (const dir of ['.agents', '.config', '.local', '.headroom', '.hyperframes', '.impeccable', 'bin', 'venvs', 'claude-seo',
   path.join('uv', 'tools'), path.join('uv', 'python'), path.join('uv', 'bin'),
-  path.join('.cache', 'whisper'), path.join('.cache', 'huggingface'), path.join('.cache', 'chroma')]) {
-  copyDir(D(dir), toStage(path.join('data', dir)), [], ['*.log', '.DS_Store']);
+  'hf-cache', path.join('.cache', 'whisper')]) {
+  copyDir(D(dir), toStage(path.join('data', dir)), [], ['*.log', '*.bak', '.DS_Store']);
 }
 for (const file of ['settings.txt', 'eisa-bots.json', 'eisa-bots-models.json', '.gitconfig', '.bundled-skills-installed', '.codex-caveman-installed']) {
   copyIfThere(D(file), toStage(path.join('data', file)));
@@ -131,7 +149,7 @@ console.log('  Logins included: anyone with this package can use those accounts.
 const steps = IS_WIN
   ? [
     '1. Unzip this folder anywhere (any drive, any Windows 10/11 PC). Keep the folder together.',
-    '2. Double-click "Eisa-Bots.cmd" (or "Eisa Bots.lnk"). Windows asks for administrator rights: choose Yes.',
+    '2. Double-click "Eisa-Bots.cmd". Windows asks for administrator rights: choose Yes. (It makes an "Eisa Bots" shortcut you can use afterwards.)',
   ]
   : [
     `1. Unzip this folder anywhere (any drive, any ${process.arch === 'arm64' ? 'Apple Silicon' : 'Intel'} Mac). Keep the folder together.`,
@@ -143,7 +161,9 @@ writeFileSync(toStage('START HERE.txt'), [
   '',
   ...steps,
   '3. The first start fixes the folder paths for the new location (a few seconds).',
-  '4. You are signed in already (the logins are inside this folder: keep it private).',
+  IS_WIN
+    ? '4. You are signed in already (the logins are inside this folder: keep it private).'
+    : '4. Codex and Hermes are signed in already (keep this folder private). Claude keeps its login in the Mac Keychain: sign in to Claude once.',
   '',
   'Nothing is installed on the computer; everything runs from this folder.',
   '',

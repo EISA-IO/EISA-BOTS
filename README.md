@@ -151,6 +151,7 @@ built-in tool does, its options, and how to start it. In short:
 | ghost-editor: raw talking-head clip to a finished vertical reel | `/ghost-editor` |
 | Claude-BugHunter: authorized bug bounty / pentest | `/scope <target>`, `/recon`, `/hunt`; `cbh` CLI |
 | claude-seo: full SEO audit, schema, AI search | `/seo audit <url>`, `/seo page <url>`, `/seo` lists all |
+| Next.js SaaS stack: Supabase, Resend, GA4, Vercel, Fly.io (rules always on) | `/nextjs-saas-stack` |
 | App store pre-submission audit | `/app-store-compliance:app-store-audit <path>` |
 
 `Ctrl+Shift+S` lists every skill; Enter types it into the focused terminal.

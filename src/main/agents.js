@@ -217,9 +217,12 @@ export async function launchSpec(request, folder, options) {
         if (node === process.execPath) env.ELECTRON_RUN_AS_NODE = '1';
         env.HYDRA_ROOT = HYDRA_ROOT;
         const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'portable.mjs');
-        if (IS_WIN) return { file: SHELL, args: ['-NoLogo', '-NoExit', '-Command', `& ${psQuote(node)} ${psQuote(script)} ${psQuote(folder)}`], env };
+        if (IS_WIN) {
+          const run = `& ${psQuote(node)} ${psQuote(script)} ${psQuote(folder)}`;
+          return { file: SHELL, args: ['-NoLogo', '-NoExit', '-Command', `${run}; Remove-Item Env:ELECTRON_RUN_AS_NODE, Env:HYDRA_ROOT -ErrorAction SilentlyContinue`], env };
+        }
         // macOS: run it, then stay in a login shell (zsh) like a plain shell pane.
-        return { file: SHELL, args: ['-l', '-c', `${shQuote(node)} ${shQuote(script)} ${shQuote(folder)}; exec ${shQuote(SHELL)} -l`], env };
+        return { file: SHELL, args: ['-l', '-c', `${shQuote(node)} ${shQuote(script)} ${shQuote(folder)}; unset ELECTRON_RUN_AS_NODE HYDRA_ROOT; exec ${shQuote(SHELL)} -l`], env };
       }
       return { file: SHELL, args: IS_WIN ? ['-NoLogo'] : ['-l'], env };
     default:

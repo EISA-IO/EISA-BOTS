@@ -247,6 +247,7 @@ async function buildPortable() {
   toast('Pick the drive or folder for the package (needs about 15 GB free)');
   const dest = await hydra.browseFolder();
   if (!dest) return;
+  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
   await placeAndStart(createPane({ agent: 'pwsh', mode: 'portable', folder: dest }, 'Portable package', agent));
 }
 
@@ -293,6 +294,7 @@ async function startProcess(pane) {
       return;
     }
     app.byPty.set(result.id, pane);
+    if (pane.launch.agent === 'pwsh' && pane.launch.mode === 'portable') delete pane.launch.mode;
     // Restarting this pane later (or restoring it after a crash) goes back
     // to the same folder and conversation.
     pane.launch.folder = result.folder;
@@ -1129,7 +1131,7 @@ function bindChrome() {
     }
     const item = /** @type {HTMLElement} */ (event.target).closest('li.skill');
     if (!(item instanceof HTMLElement)) return;
-    if (item.dataset.skill) insertSkill(item.dataset.skill, item.dataset.agent ?? 'claude');
+    if (item.dataset.skill) insertSkill(item.dataset.skill, item.dataset.agent ?? 'claude', item.dataset.command === '1');
   });
   ui.minimap.addEventListener('click', (event) => {
     const tile = /** @type {HTMLElement} */ (event.target).closest('[data-id]');
@@ -1347,11 +1349,15 @@ function renderSkills() {
       ${repo ? `<a href="https://github.com/${escapeHtml(repo)}" target="_blank" rel="noreferrer" title="Open github.com/${escapeHtml(repo)}">${escapeHtml(repo.split('/')[0])}</a>` : ''}
       <span>${skills.length}</span></li>
     ${open ? skills.map((s) => `
-    <li class="skill" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}" title="${escapeHtml(s.description)}">
+    <li class="skill" data-skill="${escapeHtml(s.name)}" data-agent="${s.agent}"${s.command ? ' data-command="1"' : ''} title="${escapeHtml(s.description)}">
       <code>${s.agent === 'codex' ? '$' : '/'}${escapeHtml(s.name)}</code>${skillOrigin(s) ? ` <em>${escapeHtml(skillOrigin(s))}</em>` : ''}
       <p>${escapeHtml(s.description)}</p>
     </li>`).join('') : ''}`;
   }).join('') || '<li class="none">No skill matches.</li>';
+  if (query) {
+    const first = [...ui.skillList.querySelectorAll(SKILL_CURSOR_ITEMS)].findIndex((el) => el.matches('li.skill'));
+    skillCursor = Math.max(0, first);
+  }
   markSkillCursor();
 }
 
@@ -1366,17 +1372,21 @@ function toggleGroup(group) {
     // Remembering is a convenience; the drawer works without it.
   }
   renderSkills();
+  ui.skillSearch.focus();
 }
 
+/** What the arrow keys walk: project headers and the skills of the open one. */
+const SKILL_CURSOR_ITEMS = 'li.group, li.skill';
+
 function markSkillCursor() {
-  const items = ui.skillList.querySelectorAll('li.skill');
+  const items = ui.skillList.querySelectorAll(SKILL_CURSOR_ITEMS);
   items.forEach((item, i) => item.classList.toggle('is-active', i === skillCursor));
   items[skillCursor]?.scrollIntoView({ block: 'nearest' });
 }
 
 /** @param {KeyboardEvent} event */
 function moveSkillCursor(event) {
-  const items = /** @type {NodeListOf<HTMLElement>} */ (ui.skillList.querySelectorAll('li.skill'));
+  const items = /** @type {NodeListOf<HTMLElement>} */ (ui.skillList.querySelectorAll(SKILL_CURSOR_ITEMS));
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     event.preventDefault();
     if (items.length === 0) return;
@@ -1384,7 +1394,17 @@ function moveSkillCursor(event) {
     markSkillCursor();
   } else if (event.key === 'Enter') {
     const item = items[skillCursor];
-    if (item?.dataset.skill) insertSkill(item.dataset.skill, item.dataset.agent ?? 'claude');
+    if (item?.dataset.group) {
+      if (ui.skillSearch.value.trim()) return;
+      const group = item.dataset.group;
+      toggleGroup(group);
+      // Stay on the same header after the re-render.
+      const headers = [...ui.skillList.querySelectorAll(SKILL_CURSOR_ITEMS)];
+      skillCursor = Math.max(0, headers.findIndex((el) => /** @type {HTMLElement} */ (el).dataset.group === group));
+      markSkillCursor();
+    } else if (item?.dataset.skill) {
+      insertSkill(item.dataset.skill, item.dataset.agent ?? 'claude', item.dataset.command === '1');
+    }
   }
 }
 
@@ -1417,16 +1437,17 @@ function compact(n) {
  * so the user can add arguments first.
  * @param {string} name
  * @param {string} skillAgent
+ * @param {boolean} [command]  A Claude plugin's own slash command.
  */
-function insertSkill(name, skillAgent) {
+function insertSkill(name, skillAgent, command = false) {
   const pane = focusedPane();
   if (!pane || pane.ptyId === undefined) return toast('Focus a running terminal first');
   if (!['claude', 'codex', 'hermes'].includes(pane.agent.id)) return toast('Skills run in Claude, Codex or Hermes terminals');
   const prefix = pane.agent.id === 'codex' ? '$' : '/';
-  if (pane.agent.id === 'codex' && name.includes(':')) return toast('That is a Claude plugin skill; focus a Claude terminal');
+  if (pane.agent.id === 'codex' && (name.includes(':') || command)) return toast('That is a Claude plugin skill; focus a Claude terminal');
   if (skillAgent === 'codex' && pane.agent.id !== 'codex') return toast('That skill is installed for Codex; focus a Codex terminal');
   if (skillAgent === 'hermes' && pane.agent.id !== 'hermes') return toast('That skill is installed for Hermes; focus a Hermes terminal');
-  if (skillAgent !== 'hermes' && pane.agent.id === 'hermes') return toast('That skill is for Claude/Codex; Hermes skills are in the Hermes group');
+  if (skillAgent !== 'hermes' && pane.agent.id === 'hermes') return toast('That skill is for Claude/Codex; focus a Claude or Codex terminal (Hermes skills are tagged Hermes)');
   hydra.write(pane.ptyId, `${prefix}${name} `);
   toggleDrawer(false);
 }
@@ -1514,7 +1535,7 @@ function paletteCommands() {
     );
   }
   for (const skill of app.skills) {
-    commands.push({ group: 'Skill', label: skill.name, hint: skill.source, run: () => insertSkill(skill.name, skill.agent) });
+    commands.push({ group: 'Skill', label: skill.name, hint: skill.source, run: () => insertSkill(skill.name, skill.agent, skill.command) });
   }
   return commands;
 }

@@ -13,7 +13,7 @@ import { repairMovedFolder } from './relocate.js';
 import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGatewayDetached, takeGatewayRequest } from './elevation.js';
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
-import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey } from './hermes.js';
+import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
 import { listSkills } from './skills.js';
@@ -82,6 +82,15 @@ let quitting = false;
 // Hermes' install and the saved folders.
 const moved = primary ? repairMovedFolder() : undefined;
 if (moved) log(`folder moved from ${moved.from}: rewrote ${moved.files} files`);
+// Bots made before the key was set, or by Hermes itself, get it too.
+if (primary) {
+  try {
+    const synced = syncBotKeys();
+    if (synced) log(`hermes: OpenRouter key copied to ${synced} bot profile(s)`);
+  } catch (error) {
+    log(`hermes: bot key sync failed ${describe(error)}`);
+  }
+}
 let state = readLiteState();
 
 // Lean mode (default) runs without the GPU process: 70-115 MB less RAM, and

@@ -243,6 +243,40 @@ function readOpenRouterKey() {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
 
+/**
+ * Copies the OpenRouter key into every bot's own profile .env (or removes it
+ * there when the key is cleared). The shared gateway runs each bot as its
+ * profile and reads credentials only from that profile's .env, so a key in
+ * the environment alone leaves every bot but the primary one with "No LLM
+ * provider configured". Lines other than OPENROUTER_API_KEY are kept.
+ * @returns {number} Profiles whose .env changed.
+ */
+export function syncBotKeys() {
+  const key = readOpenRouterKey();
+  const dir = path.join(HERMES_HOME, 'profiles');
+  if (!existsSync(dir)) return 0;
+  let changed = 0;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    // Real bots only, as listBots() sees them: not Hermes' .deleted trash.
+    if (!entry.isDirectory() || !BOT_NAME.test(entry.name)) continue;
+    const file = path.join(dir, entry.name, '.env');
+    let text = '';
+    try {
+      text = readFileSync(file, 'utf8');
+    } catch {
+      // No .env yet: written below when there is a key.
+    }
+    const lines = text.split(/\r?\n/).filter((line) => !/^\s*(export\s+)?OPENROUTER_API_KEY\s*=/.test(line));
+    while (lines.length && lines.at(-1) === '') lines.pop();
+    if (key) lines.push(`OPENROUTER_API_KEY=${key}`);
+    const next = lines.length ? `${lines.join('\n')}\n` : '';
+    if (next === text.replace(/\r\n/g, '\n')) continue;
+    atomicWrite(file, next);
+    changed++;
+  }
+  return changed;
+}
+
 /** @type {Map<string, boolean>} OpenRouter's verdict per key, once known. */
 const keyVerdicts = new Map();
 
@@ -286,6 +320,7 @@ export async function setOpenRouterKey(key) {
   if (value) secrets.OPENROUTER_API_KEY = value;
   else delete secrets.OPENROUTER_API_KEY;
   atomicWrite(SECRETS_FILE, JSON.stringify(secrets, null, 2));
+  syncBotKeys();
   return openRouterKeyStatus();
 }
 
@@ -348,6 +383,7 @@ export async function createBot(name, title, description, env) {
   if (description.trim()) args.push('--description', description.trim().slice(0, 300));
   await hermes(args, env);
   markBot(path.join(HERMES_HOME, 'profiles', name, 'profile.yaml'), title.trim() || name);
+  syncBotKeys();
   return listBots();
 }
 

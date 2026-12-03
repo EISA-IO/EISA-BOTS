@@ -1,6 +1,6 @@
 ---
 name: eisa-toolbox
-description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, ghost-editor (talking-head reels), HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, ghost-editor (talking-head reels), HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, the Next.js SaaS stack, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
 ---
 
 # Eisa Bots toolbox
@@ -40,6 +40,7 @@ cmd, bash, and Claude's own Bash tool.
 | Authorized bug bounty / pentest work | Claude-BugHunter | `/scope <target>` first, then `/recon`, `/hunt` |
 | SEO audit: technical, content, schema, AI search | claude-seo | `/seo audit <url>` |
 | Check a mobile app before store submission | app-store-compliance | `/app-store-compliance:app-store-audit <project path>` |
+| Build a SaaS web app (Next.js, Supabase, Resend, GA4, Vercel, Fly.io) | Next.js SaaS stack | `/nextjs-saas-stack`; its rules are always on |
 | Careful, minimal code changes | Karpathy guidelines | `/karpathy-guidelines` |
 | Smaller shell output | RTK | automatic; `rtk gain` shows savings |
 | Shorter replies | Caveman | on by default; `/caveman-help` |
@@ -194,6 +195,16 @@ deterministic parts without an agent:
 Android project against Apple App Store and Google Play rejection rules
 before you submit. `/app-store-compliance:app-store-compliance` runs the
 same audit when you describe the app instead.
+
+## Next.js SaaS stack
+
+The default stack for every new web app unless you say otherwise: Next.js App
+Router + TypeScript on Vercel, Supabase for the backend (RLS on every table),
+Resend for email, GA4 for analytics, Fly.io for agents and workers, and
+Tailwind v4 with shadcn/ui. The stack rules are always on in Claude (CLAUDE.md) and Codex
+(AGENTS.md); `/nextjs-saas-stack` holds the full playbook and the install
+commands for each layer's skills. Done means: typecheck passes and the flow
+works in a real browser.
 
 ## Working style and token savers
 
