@@ -38,7 +38,7 @@ const OTHER_GROUP = 'Other';
 /**
  * The drawer section: the project a skill came from. One GitHub repo is one
  * section, whether its skills arrived as a Claude plugin, a plain skill
- * folder or a Hermes skill (hyperframes, claude-mem, caveman, ...).
+ * folder or a Hermes skill (hyperframes, caveman, claude-seo, ...).
  * @param {RawSkill & { repo?: string }} skill
  */
 function groupOf(skill) {

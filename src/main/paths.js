@@ -1,7 +1,7 @@
 // Every location Eisa Bots touches, derived once from where the app lives.
 //
 // Eisa Bots shares Hydra's portable state folder on purpose: the Claude login,
-// the bundled skills, the plugins (caveman, claude-mem), the RTK hook and the
+// the bundled skills, the plugins (caveman, claude-seo), the RTK hook and the
 // model settings are all already there, so nothing is copied or re-installed.
 
 import { existsSync } from 'node:fs';

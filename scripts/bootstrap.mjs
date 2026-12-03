@@ -316,7 +316,7 @@ log('5/12 Remotion (npm-installed reference project for HyperFrames\' Remotion b
 }
 
 // ---------------------------------------------------------------------------
-log('6/12 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunter, app-store-compliance, claude-seo)');
+log('6/12 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   // The environment an Eisa terminal gets (HOME, CLAUDE_CONFIG_DIR, CLAUDE_SEO_*,
@@ -326,7 +326,6 @@ log('6/12 Claude Code plugins (HyperFrames, Caveman, claude-mem, Claude-BugHunte
   const PLUGINS = [
     ['heygen-com/hyperframes', 'hyperframes@hyperframes'],
     ['JuliusBrussee/caveman', 'caveman@caveman'],
-    ['thedotmack/claude-mem', 'claude-mem@thedotmack'],
     ['elementalsouls/Claude-BugHunter', 'claude-bughunter@elementalsouls'],
     ['mjmirza/app-store-compliance', 'app-store-compliance@app-store-compliance-marketplace'],
     ['AgriciDaniel/claude-seo', 'claude-seo@agricidaniel-claude-seo'],

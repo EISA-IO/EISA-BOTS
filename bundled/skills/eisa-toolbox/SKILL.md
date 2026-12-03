@@ -1,6 +1,6 @@
 ---
 name: eisa-toolbox
-description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, ghost-editor (talking-head reels), HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, claude-mem, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
+description: "Guide to every tool built into Eisa Bots: what each one does, its options, and how to start it from the Claude CLI. Use when the user asks what tools or skills Eisa Bots has, how to use or start Hallmark, Impeccable, the video editor, ghost-editor (talking-head reels), HyperFrames, Whisper captions, FFmpeg, yt-dlp, Remotion, Claude-BugHunter, app-store compliance, claude-seo / SEO audits, RTK, Caveman, Headroom, i-have-adhd or the Karpathy guidelines, which design tool to pick, or says 'eisa tools', 'toolbox' or 'what can you do'."
 ---
 
 # Eisa Bots toolbox
@@ -40,7 +40,6 @@ cmd, bash, and Claude's own Bash tool.
 | Authorized bug bounty / pentest work | Claude-BugHunter | `/scope <target>` first, then `/recon`, `/hunt` |
 | SEO audit: technical, content, schema, AI search | claude-seo | `/seo audit <url>` |
 | Check a mobile app before store submission | app-store-compliance | `/app-store-compliance:app-store-audit <project path>` |
-| Recall past sessions, plan, hand off | claude-mem | `/claude-mem:mem-search <question>` |
 | Careful, minimal code changes | Karpathy guidelines | `/karpathy-guidelines` |
 | Smaller shell output | RTK | automatic; `rtk gain` shows savings |
 | Shorter replies | Caveman | on by default; `/caveman-help` |
@@ -195,20 +194,6 @@ deterministic parts without an agent:
 Android project against Apple App Store and Google Play rejection rules
 before you submit. `/app-store-compliance:app-store-compliance` runs the
 same audit when you describe the app instead.
-
-## Memory: claude-mem
-
-claude-mem records every session automatically, and the start of each new
-session shows recent context.
-
-| Command | What it does |
-| --- | --- |
-| `/claude-mem:mem-search <question>` | Find past decisions, fixes and context across sessions |
-| `/claude-mem:make-plan <task>` | Phased implementation plan; `/claude-mem:do` executes it with subagents |
-| `/claude-mem:handoff` | Writes `HANDOFF.md` so a fresh session can continue the work |
-| `/claude-mem:learn-codebase` | Reads a new project in full before you start |
-| `/claude-mem:smart-explore` | Structural code search that reads less of each file |
-| `/claude-mem:timeline-report` | Narrative history of a project from its memory |
 
 ## Working style and token savers
 

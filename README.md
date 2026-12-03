@@ -36,7 +36,7 @@ Terminals set `UV_*` so `headroom update` also installs into `data\uv`. If the
 folder moves, Lite re-points the Headroom venv at `data\uv\python` itself.
 
 It shares Hydra's `data\` folder, so the Claude login, all skills, plugins
-(Caveman, claude-mem), the RTK hook and the model / effort / permission
+(Caveman), the RTK hook and the model / effort / permission
 settings in `data\settings.txt` apply unchanged.
 
 ## Using it
@@ -152,7 +152,6 @@ built-in tool does, its options, and how to start it. In short:
 | Claude-BugHunter: authorized bug bounty / pentest | `/scope <target>`, `/recon`, `/hunt`; `cbh` CLI |
 | claude-seo: full SEO audit, schema, AI search | `/seo audit <url>`, `/seo page <url>`, `/seo` lists all |
 | App store pre-submission audit | `/app-store-compliance:app-store-audit <path>` |
-| claude-mem: cross-session memory | `/claude-mem:mem-search <question>` |
 
 `Ctrl+Shift+S` lists every skill; Enter types it into the focused terminal.
 
@@ -191,7 +190,7 @@ npm install           # this app's own JS dependencies
 npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (Claude Code + Codex native binaries, ffmpeg/yt-dlp,
                         # whisper.cpp built from source, the Claude plugins
-                        # (HyperFrames, Caveman, claude-mem, Claude-BugHunter,
+                        # (HyperFrames, Caveman, Claude-BugHunter,
                         # app-store-compliance, claude-seo), Hallmark,
                         # Impeccable, portable Git and Python (Windows), RTK,
                         # uv + Headroom, Hermes Agent, and Eisa's own
