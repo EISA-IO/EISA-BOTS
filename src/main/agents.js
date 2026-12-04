@@ -258,9 +258,7 @@ export async function launchSpec(request, folder, options) {
       const mode = request.mode ?? 'chat';
       if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
       const model = local ? OLLAMA_PREFIX + local.model : request.model ?? options.hermesModel;
-      // A local model that can think takes the Ollama panel's thinking level.
-      const reasoning = local?.thinking ? local.effort : undefined;
-      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model, perm, reasoning, resume: request.resume ? request.session : undefined }), env);
+      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model, perm, resume: request.resume ? request.session : undefined }), env);
     }
     case 'pwsh':
       // "Build portable package…": the packager runs in this pane and writes

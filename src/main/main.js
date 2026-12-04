@@ -14,7 +14,7 @@ import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGa
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import {
-  applyHermesModel, createBot, ensureHermesTools, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys,
+  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys,
 } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
@@ -418,7 +418,7 @@ function registerIpc() {
       if (!model.startsWith(OLLAMA_PREFIX)) return applyHermesModel(model, env);
       // A local model: Hermes' config gets the provider and the name agents run it under.
       const local = await prepareModel(model, env);
-      await ensureOllamaProvider(local.url, undefined, env);
+      await hermesOnLocal(local, undefined, env);
       return applyHermesModel(OLLAMA_PREFIX + local.model, env);
     }).catch((error) => log(`hermes: model ${model} not written to its config ${describe(error)}`));
     return { state, agents: listAgents(state.hermesModel) };
@@ -598,8 +598,20 @@ async function localModel(agent, mode, profile, model) {
   const wanted = model ?? (agent === 'hermes' ? state.hermesModel : undefined);
   if (!wanted?.startsWith(OLLAMA_PREFIX)) return undefined;
   const local = await prepareModel(wanted, env);
-  if (agent === 'hermes') await ensureOllamaProvider(local.url, profile, env);
+  if (agent === 'hermes') await hermesOnLocal(local, profile, env);
   return local;
+}
+
+/**
+ * Points a Hermes profile at the Ollama server and gives the model the
+ * Ollama panel's thinking level (only a model that can think takes one).
+ * @param {import('./ollama.js').PreparedModel} local
+ * @param {string | undefined} profile
+ * @param {Record<string, string>} env
+ */
+async function hermesOnLocal(local, profile, env) {
+  await ensureOllamaProvider(local.url, profile, env);
+  if (local.thinking) await ensureLocalReasoning(local.model, local.effort, profile, env);
 }
 
 /** What the Hermes panel shows: the key's presence (never the key) and the bots. */

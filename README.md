@@ -163,8 +163,10 @@ Code, Codex and Hermes. A terminal on a local model:
   cannot tell when to compress the conversation;
 - runs without RTK, Caveman and Headroom, which are tuned for cloud models;
 - uses the panel's **Thinking level** (Off, Low, Medium, High; Low by
-  default). It reaches Codex as `model_reasoning_effort`, Hermes as
-  `--reasoning` and Claude Code as `--effort`. Claude Code cannot ask a model
+  default). It reaches Codex as `model_reasoning_effort`, Hermes as a
+  per-model entry under `agent.reasoning_overrides` in the profile's
+  `config.yaml` (its TUI refuses `--reasoning`), and Claude Code as
+  `--effort`. Claude Code cannot ask a model
   not to think, so for Off its requests pass through a small forwarder inside
   the app that adds that instruction. Some models, the default one among them,
   only tell Off from On and think the same at Low, Medium and High.

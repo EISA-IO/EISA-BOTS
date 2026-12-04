@@ -71,10 +71,8 @@ test('Codex on a local model: the level as model_reasoning_effort', async () => 
   }
 });
 
-test('Hermes chat: --reasoning only when a level is given', () => {
-  const base = { model: 'ollama:m-ctx65536', perm: '' };
-  assert.equal(after(hermesArgs('chat', { ...base, reasoning: 'none' }), '--reasoning'), 'none');
-  assert.equal(after(hermesArgs('chat', { ...base, reasoning: 'low' }), '--reasoning'), 'low');
-  assert.ok(!hermesArgs('chat', base).includes('--reasoning'));
-  assert.equal(after(hermesArgs('chat', base), '--model'), 'm-ctx65536');
+test('Hermes chat: no --reasoning (its TUI refuses the flag and starts no session)', () => {
+  const args = hermesArgs('chat', { model: 'ollama:m-ctx65536', perm: '' });
+  assert.ok(!args.includes('--reasoning'), args.join(' '));
+  assert.equal(after(args, '--model'), 'm-ctx65536');
 });

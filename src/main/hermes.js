@@ -81,11 +81,10 @@ export function hermesInstalled() {
 
 /**
  * @param {string} mode       Key of HERMES_MODES.
- * @param {{ profile?: string, model: string, perm: string, resume?: string, reasoning?: string }} options  resume: chat session id to reopen.
- *   reasoning: thinking level for a chat on a local model (none, low, medium, high).
+ * @param {{ profile?: string, model: string, perm: string, resume?: string }} options  resume: chat session id to reopen.
  * @returns {string[]}
  */
-export function hermesArgs(mode, { profile, model, perm, resume, reasoning }) {
+export function hermesArgs(mode, { profile, model, perm, resume }) {
   if (profile && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
   const base = profile && profile !== 'default' ? ['-p', profile] : [];
   // Bypass mirrors full Hydra: no approval prompts and no hook prompts, either
@@ -97,7 +96,7 @@ export function hermesArgs(mode, { profile, model, perm, resume, reasoning }) {
       const local = model.startsWith(OLLAMA_PREFIX);
       // After a crash the chat reopens its own session (see workspace.js).
       return [...base, '--tui', '--provider', local ? OLLAMA_PROVIDER : 'openrouter', '--model', local ? model.slice(OLLAMA_PREFIX.length) : model,
-        ...(reasoning ? ['--reasoning', reasoning] : []), ...bypass, ...(resume ? ['--resume', resume] : [])];
+        ...bypass, ...(resume ? ['--resume', resume] : [])];
     }
     case 'bot':
       // No --model: a Bot runs on its own profile's model pin.
@@ -236,6 +235,30 @@ export async function ensureOllamaProvider(url, profile, env) {
   await hermes([...base, 'config', 'set', `providers.${OLLAMA_PROVIDER}.api`, api], env);
   // Ollama checks no key; Hermes wants one set for a provider of this kind.
   await hermes([...base, 'config', 'set', `providers.${OLLAMA_PROVIDER}.api_key`, 'ollama'], env);
+}
+
+/**
+ * Gives a local model its thinking level in a profile's config, as Hermes'
+ * per-model override (`agent.reasoning_overrides`), so cloud models keep
+ * Hermes' own level. The level cannot ride on the command line: Hermes' TUI
+ * refuses `--reasoning` and starts no session. Like the provider above, the
+ * `config set` (seconds) only runs when the config says something else.
+ * @param {string} model   The name Hermes runs the model under, e.g. "qwen3:8b-ctx65536".
+ * @param {'none' | 'low' | 'medium' | 'high'} effort
+ * @param {string | undefined} profile
+ * @param {Record<string, string>} env
+ */
+export async function ensureLocalReasoning(model, effort, profile, env) {
+  const named = profile !== undefined && profile !== 'default';
+  if (named && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
+  // `config set` splits its key at dots; Hermes matches a model name with dashes for its dots.
+  const name = model.replaceAll('.', '-');
+  // "none" would be stored as an empty value, which means "no override"; false means thinking off.
+  const value = effort === 'none' ? 'false' : effort;
+  const block = /^  reasoning_overrides:\r?\n((?:    .*\r?\n?)+)/m.exec(readConfig(profile))?.[1] ?? '';
+  const now = block.split(/\r?\n/).map((line) => /^    (['"]?)(.+)\1:\s*['"]?([^'"\s]*)/.exec(line)).find((found) => found?.[2] === name)?.[3];
+  if (now === value) return;
+  await hermes([...(named ? ['-p', profile] : []), 'config', 'set', `agent.reasoning_overrides.${name}`, value], env);
 }
 
 // ---------------------------------------------------------------- RTK and Caveman
