@@ -12,7 +12,10 @@
 // and an Apple Silicon Mac) by .github/workflows/bootstrap-clean.yml.
 
 import { execFileSync } from 'node:child_process';
-import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -53,6 +56,12 @@ const RTK_VERSION = '1.3.0';
 const UV_VERSION = '0.11.14';
 const HEADROOM = 'headroom-ai[all]==0.45.0';
 const HERMES_COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141'; // NousResearch/hermes-agent v0.23.6
+// ollama/ollama release; the sha256 values are that release's own sha256sum.txt.
+const OLLAMA_VERSION = '0.40.21';
+const OLLAMA_ASSETS = {
+  win32: { name: 'ollama-windows-amd64.zip', sha256: 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130' },
+  darwin: { name: 'ollama-darwin.tgz', sha256: 'f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac' }, // universal: Apple Silicon and Intel
+};
 const GHOST_EDITOR_COMMIT = '68584c7f4eb73690bb9f5b63c4039149222f16fc'; // kurbaitaev/ghost-editor
 
 if (!IS_WIN && !IS_MAC) {
@@ -110,6 +119,30 @@ async function download(/** @type {string} */ url, /** @type {string} */ dest) {
   }
 }
 
+/**
+ * Downloads a large file straight to disk (Ollama for Windows is 1.7 GB, more
+ * than `download` should hold in memory) and checks it against a known sha256.
+ */
+async function downloadChecked(/** @type {string} */ url, /** @type {string} */ dest, /** @type {string} */ sha256) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow' });
+      if (!res.ok || !res.body) throw new Error(`GET ${url} -> ${res.status}`);
+      const hash = createHash('sha256');
+      const tee = new Transform({ transform(chunk, _encoding, done) { hash.update(chunk); done(null, chunk); } });
+      await pipeline(Readable.fromWeb(/** @type {import('node:stream/web').ReadableStream} */ (res.body)), tee, createWriteStream(dest));
+      const got = hash.digest('hex');
+      if (got !== sha256) throw new Error(`${path.basename(dest)} has sha256 ${got}, expected ${sha256}`);
+      return;
+    } catch (error) {
+      rmSync(dest, { force: true });
+      if (attempt === 3) throw error;
+      console.log(`  download failed (${error instanceof Error ? error.message : error}); retrying ${url}`);
+      await new Promise((resolve) => setTimeout(resolve, attempt * 5000));
+    }
+  }
+}
+
 /** npm pack a package into TMP and return the extracted `package/` dir. */
 function npmPack(/** @type {string} */ spec) {
   const before = new Set(readdirSync(TMP));
@@ -123,7 +156,7 @@ function npmPack(/** @type {string} */ spec) {
 }
 
 // ---------------------------------------------------------------------------
-log('1/12 npm install (Eisa Bots app dependencies)');
+log('1/13 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
 // Electron 45 ships no install script; its binary (node_modules/electron/dist,
 // which `npm start` and both package scripts use) comes from its own
@@ -139,7 +172,7 @@ if (IS_MAC) {
 }
 
 // ---------------------------------------------------------------------------
-log('2/12 Claude Code and Codex native binaries');
+log('2/13 Claude Code and Codex native binaries');
 {
   const claudeDir = path.join(RUNTIME, 'agents', 'claude');
   mkdirSync(claudeDir, { recursive: true });
@@ -175,7 +208,7 @@ log('2/12 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/12 FFmpeg, yt-dlp and a portable Python');
+log('3/13 FFmpeg, yt-dlp and a portable Python');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -222,7 +255,7 @@ log('3/12 FFmpeg, yt-dlp and a portable Python');
 }
 
 // ---------------------------------------------------------------------------
-log('4/12 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+log('4/13 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
 {
   const videoEditor = path.join(RUNTIME, 'video-editor');
   mkdirSync(videoEditor, { recursive: true });
@@ -288,7 +321,7 @@ log('4/12 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
 }
 
 // ---------------------------------------------------------------------------
-log('5/12 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+log('5/13 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
 {
   const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
   mkdirSync(remotionProject, { recursive: true });
@@ -319,7 +352,7 @@ log('5/12 Remotion (npm-installed reference project for HyperFrames\' Remotion b
 }
 
 // ---------------------------------------------------------------------------
-log('6/12 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store-compliance, claude-seo)');
+log('6/13 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   // The environment an Eisa terminal gets (HOME, CLAUDE_CONFIG_DIR, CLAUDE_SEO_*,
@@ -384,7 +417,7 @@ log('6/12 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store
 }
 
 // ---------------------------------------------------------------------------
-log('7/12 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
+log('7/13 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
 {
   const bundled = path.join(LITE, 'bundled');
   cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
@@ -422,7 +455,7 @@ log('7/12 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
 }
 
 // ---------------------------------------------------------------------------
-log('8/12 Hallmark design skill (Nutlope/hallmark, pinned commit)');
+log('8/13 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 {
   const src = path.join(TMP, 'hallmark');
   run('git', ['init', '-q', src]);
@@ -437,7 +470,7 @@ log('8/12 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 }
 
 // ---------------------------------------------------------------------------
-log('9/12 Impeccable design skill + engine, and the browser driver for Hallmark');
+log('9/13 Impeccable design skill + engine, and the browser driver for Hallmark');
 {
   const designTools = path.join(RUNTIME, 'design-tools');
   mkdirSync(designTools, { recursive: true });
@@ -477,7 +510,7 @@ async function fetchBinaries(url, names) {
 }
 
 // ---------------------------------------------------------------------------
-log('10/12 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
+log('10/13 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 {
   // HOME, CLAUDE_CONFIG_DIR and UV_* exactly as Eisa terminals set them.
   const env = baseEnvironment();
@@ -514,7 +547,7 @@ log('10/12 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 }
 
 // ---------------------------------------------------------------------------
-log('11/12 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
+log('11/13 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
 {
   const hermesDir = path.join(RUNTIME, 'hermes-agent');
   if (!existsSync(path.join(hermesDir, 'hermes_cli', '_launchers.py'))) {
@@ -543,7 +576,7 @@ log('11/12 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
 }
 
 // ---------------------------------------------------------------------------
-log('12/12 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and its media venv');
+log('12/13 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and its media venv');
 {
   // Lives in data/.claude/skills like every other Claude skill; Eisa terminals
   // see it as /ghost-editor.
@@ -577,6 +610,29 @@ log('12/12 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and
   if (IS_WIN && !existsSync(python3)) cpSync(venvPython, python3);
   // Sound effects, music and animated emoji (~60 MB, free licences).
   run(venvPython, [path.join(skill, 'scripts', 'library_restore.py')], { env, cwd: skill });
+}
+
+// ---------------------------------------------------------------------------
+log('13/13 Ollama (local models; the app runs it on its own port and keeps models in data/ollama)');
+{
+  // The official release build, unpacked as it ships: the program at the top
+  // (paths.js OLLAMA_EXE), its GPU and CPU libraries beside it. No model is
+  // fetched here: the Ollama panel in the app downloads them (the default one
+  // is about 33 GB).
+  const dir = path.join(RUNTIME, 'ollama');
+  const exe = path.join(dir, IS_WIN ? 'ollama.exe' : 'ollama');
+  if (!existsSync(exe)) {
+    const asset = OLLAMA_ASSETS[IS_WIN ? 'win32' : 'darwin'];
+    const archive = path.join(TMP, asset.name);
+    await downloadChecked(`https://github.com/ollama/ollama/releases/download/v${OLLAMA_VERSION}/${asset.name}`, archive, asset.sha256);
+    rmSync(dir, { recursive: true, force: true }); // a half-unpacked earlier try
+    mkdirSync(dir, { recursive: true });
+    extractTar(archive, dir);
+    rmSync(archive, { force: true });
+    if (!IS_WIN) chmodSync(exe, 0o755);
+  }
+  // Prints the client version; "could not connect to a running Ollama instance" is expected here.
+  run(exe, ['--version']);
 }
 
 // ---------------------------------------------------------------------------

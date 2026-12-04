@@ -68,6 +68,23 @@ export function gatewayRunning() {
 }
 
 /**
+ * Stops the running gateway. It loads its plugins once, at its start, so after
+ * they change it must go: the next Hermes window starts a fresh one, and the
+ * windows still open reconnect to that.
+ */
+export function stopGateway() {
+  if (!gatewayRunning()) return;
+  try {
+    const { pid } = JSON.parse(readFileSync(path.join(HERMES_HOME, 'gateway_state.json'), 'utf8'));
+    if (IS_WIN) execFileSync(path.join(SYSTEM32, 'taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 15_000 });
+    else process.kill(pid);
+    log(`hermes gateway: stopped (pid ${pid}) so the next one loads the changed plugins`);
+  } catch (error) {
+    log(`hermes gateway: could not stop it after a plugin change: ${describe(error)}`);
+  }
+}
+
+/**
  * Elevated app only: makes sure a non-elevated Hermes gateway runs before a
  * Hermes chat or bot pane opens. Resolves false when none came up in time;
  * the pane then shows Hermes' own reconnect message.

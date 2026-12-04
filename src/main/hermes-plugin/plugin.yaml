@@ -1,0 +1,10 @@
+name: eisa-tools
+version: "1.0.0"
+description: Eisa Bots - RTK command rewriting and Caveman replies for cloud models; sessions on a local Ollama model run without both.
+author: Eisa Bots
+hooks:
+  - pre_llm_call
+  - pre_tool_call
+provides_hooks:
+  - pre_llm_call
+  - pre_tool_call

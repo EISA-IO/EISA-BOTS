@@ -10,14 +10,21 @@ import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { APP_DIR, CLAUDE_DIR, DATA_DIR, IS_WIN } from './paths.js';
 import { repairMovedFolder } from './relocate.js';
-import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGatewayDetached, takeGatewayRequest } from './elevation.js';
+import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGatewayDetached, stopGateway, takeGatewayRequest } from './elevation.js';
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
-import { applyHermesModel, createBot, listBots, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys } from './hermes.js';
+import {
+  applyHermesModel, createBot, ensureHermesTools, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys,
+} from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
 import { listSkills } from './skills.js';
-import { ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } from './tools.js';
+import { codexOnOpenAI, ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } from './tools.js';
+import {
+  OLLAMA_PREFIX, cancelPull, deleteModel, ensureOllama, modelName, ollamaStatus, prepareModel, pullModel, renameModel,
+  setAgentContext, setAgentThinking, setExclusive, setFavorite, stopOllama, stopOtherOllama, unloadModel,
+} from './ollama.js';
+import { scheduleCleaning } from './janitor.js';
 import { describe, log } from './crashlog.js';
 import {
   beginRun, endRun, findCodexSession, findHermesSession, newSession, sanitize, sessionExists, validSession, writeWorkspace,
@@ -205,7 +212,7 @@ function createWindow() {
       type: 'error',
       title: 'Eisa Bots',
       message: 'The window keeps crashing.',
-      detail: `Your ${host.count} terminals are still running and their sessions are saved. Quit and reopen Eisa Bots to restore them. Details: data\\logs\\eisa-bots.log`,
+      detail: `Your ${host.count} terminals are still running and their sessions are saved. Quit and reopen Eisa Bots to restore them. Details: ${path.join('data', 'logs', 'eisa-bots.log')} in the Eisa Bots folder`,
     });
   });
   win.webContents.on('unresponsive', () => log('renderer unresponsive'));
@@ -300,6 +307,9 @@ function openLink(url) {
     void shell.openExternal(url);
   }
 }
+
+/** Hermes model writes in flight, in order. @type {Promise<unknown>} */
+let modelWrites = Promise.resolve();
 
 function registerIpc() {
   handle('app:init', async () => ({
@@ -401,7 +411,16 @@ function registerIpc() {
     // New Bots and the primary bot's gateway read the model from Hermes' config.
     // Two CLI runs take seconds; new chat panes pass --model anyway, so the
     // picker does not wait for them.
-    void applyHermesModel(model, baseEnvironment()).catch(() => undefined);
+    const env = baseEnvironment();
+    // One after another, and only the latest pick: a slow local-model write must not land after a newer choice.
+    modelWrites = modelWrites.then(async () => {
+      if (state.hermesModel !== model) return undefined;
+      if (!model.startsWith(OLLAMA_PREFIX)) return applyHermesModel(model, env);
+      // A local model: Hermes' config gets the provider and the name agents run it under.
+      const local = await prepareModel(model, env);
+      await ensureOllamaProvider(local.url, undefined, env);
+      return applyHermesModel(OLLAMA_PREFIX + local.model, env);
+    }).catch((error) => log(`hermes: model ${model} not written to its config ${describe(error)}`));
     return { state, agents: listAgents(state.hermesModel) };
   });
   handle('hermes:setKey', async (/** @type {string} */ key) => {
@@ -432,13 +451,20 @@ function registerIpc() {
     // fresh, and the agent names a new one.
     if (agent !== 'claude' && !resume) sessionId = undefined;
     sessionId ??= newSession(agent);
+    // RTK and Caveman reach Hermes through Eisa's plugin, which leaves them
+    // out of sessions on a local model (hermes.js).
+    if (agent === 'hermes' && ensureHermesTools()) stopGateway();
     // As administrator, Hermes cannot start its own gateway (see elevation.js).
     if (elevated && agent === 'hermes' && ['chat', 'bot'].includes(mode ?? 'chat')) await ensureUserGateway();
-    const headroomUrl = agent === 'claude' ? await ensureHeadroom() : undefined;
+    const local = await localModel(agent, mode, profile, model);
+    // Headroom carries Codex to OpenAI; a local model needs no proxy. Claude is never routed:
+    // it refuses Remote Control behind any proxy address (agents.js).
+    const routed = !local && agent === 'codex' && codexOnOpenAI();
+    const headroomUrl = routed ? await ensureHeadroom() : undefined;
     const spec = await launchSpec(
       { agent, mode, profile, model, session: sessionId, resume },
       folder,
-      { headroomUrl, hermesModel: state.hermesModel },
+      { headroomUrl, hermesModel: state.hermesModel, local },
     );
     const id = host.spawn(spec, folder, clampCols(request.cols), clampRows(request.rows));
     /** @type {import('./workspace.js').SavedLaunch} */
@@ -451,6 +477,81 @@ function registerIpc() {
   on('pty:resize', (id, cols, rows) => host.resize(id, clampCols(cols), clampRows(rows)));
   on('pty:ack', (id, bytes) => host.ack(id, bytes | 0));
   on('pty:kill', (id) => host.kill(id));
+
+  // Ollama: Eisa's own local-model server and its models (ollama.js). Every
+  // change answers with the fresh status, so the panel never shows a stale list.
+  handle('app:agents', () => listAgents(state.hermesModel));
+  handle('ollama:status', async (/** @type {boolean} */ start) => {
+    if (start) await ensureOllama(baseEnvironment());
+    return ollamaStatus();
+  });
+  handle('ollama:stop', async () => {
+    await stopOllama();
+    return ollamaStatus();
+  });
+  /** @type {Map<string, { completed: number, total: number }>} Downloads in flight, for the taskbar bar. */
+  const pulling = new Map();
+  const showPulling = () => {
+    if (!win || win.isDestroyed()) return;
+    const all = [...pulling.values()];
+    const total = all.reduce((sum, p) => sum + p.total, 0);
+    // -1 removes the bar; 2 is Electron's "busy, amount unknown".
+    win.setProgressBar(!all.length ? -1 : total ? all.reduce((sum, p) => sum + p.completed, 0) / total : 2);
+  };
+  // Returns at once; the download reports through ollama:progress until its `done`.
+  handle('ollama:pull', (/** @type {string} */ input) => {
+    const key = modelName(input);
+    if (pulling.has(key)) throw new Error(`${key} is already downloading.`);
+    /** @param {Partial<import('./ollama.js').PullProgress>} last */
+    const end = (last) => {
+      pulling.delete(key);
+      showPulling();
+      send('ollama:progress', { key, name: key, status: '', completed: 0, total: 0, done: true, ...last });
+    };
+    send('ollama:progress', { key, name: key, status: 'starting…', completed: 0, total: 0 });
+    pulling.set(key, { completed: 0, total: 0 });
+    showPulling();
+    void pullModel(key, baseEnvironment(), (progress) => {
+      pulling.set(key, { completed: progress.completed, total: progress.total });
+      showPulling();
+      send('ollama:progress', progress);
+    })
+      .then((name) => end({ name }), (error) => end({ error: error instanceof Error ? error.message : String(error) }));
+    return key;
+  });
+  handle('ollama:cancel', (/** @type {string} */ key) => cancelPull(String(key)));
+  handle('ollama:delete', async (/** @type {string} */ name) => {
+    await deleteModel(String(name), baseEnvironment());
+    return ollamaStatus();
+  });
+  handle('ollama:rename', async (/** @type {string} */ from, /** @type {string} */ to) => {
+    await renameModel(String(from), String(to), baseEnvironment());
+    return ollamaStatus();
+  });
+  handle('ollama:unload', async (/** @type {string} */ name) => {
+    await unloadModel(String(name));
+    return ollamaStatus();
+  });
+  handle('ollama:favorite', (/** @type {string} */ name, /** @type {boolean} */ on) => {
+    setFavorite(String(name), Boolean(on));
+    return ollamaStatus();
+  });
+  handle('ollama:context', async (/** @type {number} */ context) => {
+    await setAgentContext(Number(context), baseEnvironment());
+    return ollamaStatus();
+  });
+  handle('ollama:thinking', (/** @type {string} */ level) => {
+    setAgentThinking(String(level));
+    return ollamaStatus();
+  });
+  handle('ollama:exclusive', (/** @type {boolean} */ on) => {
+    setExclusive(Boolean(on));
+    return ollamaStatus();
+  });
+  handle('ollama:stopOthers', async () => {
+    await stopOtherOllama();
+    return ollamaStatus();
+  });
 
   handle('clipboard:read', () => clipboard.readText());
   handle('clipboard:write', (/** @type {string} */ text) => clipboard.writeText(String(text)));
@@ -469,6 +570,36 @@ function registerIpc() {
  */
 function selfNamed(launch) {
   return launch.agent === 'codex' || (launch.agent === 'hermes' && (launch.mode ?? 'chat') === 'chat');
+}
+
+/**
+ * The local Ollama model a new terminal runs on, made ready (server up, the
+ * model's context large enough, Hermes pointed at the server), or undefined
+ * when the terminal runs on the agent's own cloud model.
+ * @param {string} agent
+ * @param {string | undefined} mode
+ * @param {string | undefined} profile
+ * @param {string | undefined} model
+ */
+async function localModel(agent, mode, profile, model) {
+  if (!['claude', 'codex', 'hermes'].includes(agent)) return undefined;
+  const env = baseEnvironment();
+  if (agent === 'hermes' && (mode ?? 'chat') !== 'chat') {
+    // A Bot Chat and the gateway run on each bot's own model, which may be a
+    // local one: the server must be up and that bot's config must name its port.
+    const onOllama = mode === 'bot' || mode === 'gateway' ? ollamaProfiles() : [];
+    const bots = mode === 'gateway' ? onOllama : onOllama.filter((name) => name === (profile ?? 'default'));
+    if (bots.length > 0) {
+      const url = await ensureOllama(env);
+      for (const bot of bots) await ensureOllamaProvider(url, bot, env);
+    }
+    return undefined;
+  }
+  const wanted = model ?? (agent === 'hermes' ? state.hermesModel : undefined);
+  if (!wanted?.startsWith(OLLAMA_PREFIX)) return undefined;
+  const local = await prepareModel(wanted, env);
+  if (agent === 'hermes') await ensureOllamaProvider(local.url, profile, env);
+  return local;
 }
 
 /** What the Hermes panel shows: the key's presence (never the key) and the bots. */
@@ -501,6 +632,7 @@ app.whenReady().then(() => {
   registerIpc();
   createWindow();
   void ensureHeadroom();
+  scheduleCleaning();
   try {
     ensureSeoCmdShim(CLAUDE_DIR);
   } catch {
@@ -516,9 +648,12 @@ app.on('before-quit', (event) => {
     void confirmClose();
     return;
   }
+  // A second copy that is only passing through must not stop the first copy's servers.
+  if (!primary) return;
   quitting = true;
   host.killAll();
   stopHeadroom();
+  void stopOllama();
   if (primary) {
     endRun();
     log('quit');

@@ -58,6 +58,18 @@ export function setGlyph(el, agent) {
   el.replaceChildren(img);
 }
 
+/** What the small labels in a terminal's header mean. */
+const BADGE_TITLES = /** @type {Record<string, string>} */ ({
+  local: 'Runs on a local model: no RTK, Caveman or Headroom',
+  rtk: 'RTK: shortens command output',
+  cave: 'Caveman: short replies',
+  hdrm: 'Headroom: shortens what Codex sends to its model',
+});
+/** What the coloured dot in a terminal's header means. */
+const STATUS_TITLES = /** @type {Record<string, string>} */ ({
+  starting: 'Starting', busy: 'Working', idle: 'Idle: waiting for you', attention: 'Has new output since you last looked', exited: 'Stopped',
+});
+
 export class Pane {
   /** @type {number | undefined} */
   ptyId;
@@ -102,9 +114,9 @@ export class Pane {
         <span class="pane-title" title="Double-click to rename (Ctrl+Shift+R)"></span>
         <span class="pane-badges"></span>
         <span class="pane-tools">
-          <button data-act="split-right" title="New terminal to the right (drag a chip here to choose)">
+          <button data-act="split-right" title="New terminal of the same kind to the right. For another kind, drag its button from the top bar onto an edge.">
             <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M8 2.5v11"/></svg></button>
-          <button data-act="split-down" title="New terminal below">
+          <button data-act="split-down" title="New terminal of the same kind below">
             <svg viewBox="0 0 16 16"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M1.5 8h13"/></svg></button>
           <button data-act="zoom" title="Zoom (Ctrl+Shift+Enter)">
             <svg viewBox="0 0 16 16"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg></button>
@@ -115,7 +127,7 @@ export class Pane {
       <div class="pane-body"></div>
       <div class="pane-exit" hidden>
         <p class="pane-exit-msg"></p>
-        <p><kbd>Enter</kbd> restart <span class="sep"></span> <kbd>Esc</kbd> close</p>
+        <p><kbd>Enter</kbd> start it again <span class="sep"></span> <kbd>Esc</kbd> close this terminal</p>
       </div>`;
     /** @type {HTMLElement} */
     this.body = this.#q('.pane-body');
@@ -163,6 +175,13 @@ export class Pane {
     });
     this.term.attachCustomKeyEventHandler((event) => this.#keyFilter(event));
     this.term.textarea?.addEventListener('focus', () => hooks.focus(this));
+    // The exit notice covers the terminal; a click on it must still focus the
+    // pane, or Enter / Esc go to whichever pane had focus before.
+    this.#q('.pane-exit').addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      hooks.focus(this);
+      this.term.focus();
+    });
     this.body.addEventListener('contextmenu', (event) => {
       event.preventDefault();
       void this.#copyOrPaste();
@@ -221,12 +240,12 @@ export class Pane {
     this.term.write(data, () => { this.#replaying = false; });
   }
 
-  /** @param {number} code */
-  exited(code) {
+  /** @param {number} code @param {string} [reason] Why it never started, shown instead of the exit code. */
+  exited(code, reason) {
     this.ptyId = undefined;
     this.setStatus('exited');
     this.el.classList.add('is-exited');
-    this.#q('.pane-exit-msg').textContent = `${this.agent.label} exited${code ? ` with code ${code}` : ''}.`;
+    this.#q('.pane-exit-msg').textContent = reason ?? `${this.agent.label} stopped${code ? ` (error code ${code})` : ''}.`;
     this.#q('.pane-exit').hidden = false;
   }
 
@@ -243,6 +262,7 @@ export class Pane {
     if (this.status === 'exited' && status !== 'idle') return;
     this.status = status;
     this.el.dataset.status = status;
+    this.#q('.pane-dot').title = STATUS_TITLES[status] ?? status;
     this.hooks.changed(this);
   }
 
@@ -302,7 +322,7 @@ export class Pane {
 
   /** @param {string[]} badges */
   setBadges(badges) {
-    this.#q('.pane-badges').innerHTML = badges.map((b) => `<span class="badge">${b}</span>`).join('');
+    this.#q('.pane-badges').innerHTML = badges.map((b) => `<span class="badge" title="${BADGE_TITLES[b] ?? 'Model this terminal runs on'}">${b}</span>`).join('');
   }
 
   /** Coalesces resize storms (gutter drags) into at most one fit per 40 ms. */
@@ -335,7 +355,9 @@ export class Pane {
 
   /** @param {string} text */
   paste(text) {
-    this.term.paste(text);
+    // A pasted "end of paste" marker would close bracketed paste early and the
+    // rest of the clipboard would arrive as typed keys.
+    this.term.paste(text.replace(/\x1b\[20[01]~/g, ''));
   }
 
   dispose() {
@@ -347,22 +369,30 @@ export class Pane {
 
   /** @param {KeyboardEvent} event @returns {boolean} false = xterm ignores it */
   #keyFilter(event) {
-    if (event.type !== 'keydown') return true;
     if (this.status === 'exited') {
-      if (event.key === 'Enter') this.hooks.restart(this);
-      if (event.key === 'Escape') this.hooks.close(this);
+      if (event.type === 'keydown') {
+        if (event.key === 'Enter') this.hooks.restart(this);
+        if (event.key === 'Escape') this.hooks.close(this);
+      }
+      // Every event type: the keypress after a swallowed keydown would still
+      // reach xterm as typed data, and with broadcast on, every other terminal.
       return false;
     }
+    if (event.type !== 'keydown') return true;
     const ctrl = event.ctrlKey && !event.altKey && !event.metaKey;
+    // On a non-Latin layout (Arabic, Russian) event.key is the native letter;
+    // the physical key then says which shortcut was meant.
+    const letter = /^[a-z]$/i.test(event.key) ? event.key.toLowerCase() : event.code.replace(/^Key/, '').toLowerCase();
     // Ctrl+C copies when there is a selection, otherwise it is SIGINT.
-    if (ctrl && event.key.toLowerCase() === 'c' && (event.shiftKey || this.term.hasSelection())) {
-      void window.hydra.writeClipboard(this.term.getSelection());
+    if (ctrl && letter === 'c' && (event.shiftKey || this.term.hasSelection())) {
+      // Ctrl+Shift+C with nothing selected must not empty the clipboard.
+      if (this.term.hasSelection()) void window.hydra.writeClipboard(this.term.getSelection());
       this.term.clearSelection();
       event.preventDefault();
       return false;
     }
     // Ctrl+V / Ctrl+Shift+V paste text (Alt+V stays free for Claude's image paste).
-    if (ctrl && event.key.toLowerCase() === 'v') {
+    if (ctrl && letter === 'v') {
       event.preventDefault();
       void window.hydra.readClipboard().then((text) => text && this.paste(text));
       return false;
@@ -396,7 +426,7 @@ export class Pane {
     const folderName = this.folder.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
     const title = this.displayTitle;
     this.#q('.pane-title').textContent = folderName && !this.customTitle ? `${title} · ${folderName}` : title;
-    this.#q('.pane-head').title = `${this.agent.label} — ${this.folder}\nDrag to dock or swap · double-click to zoom`;
+    this.#q('.pane-head').title = `${this.agent.label} — ${this.folder}\nDrag to move or swap · double-click to zoom`;
   }
 
   /** @param {string} selector @returns {HTMLElement} */

@@ -39,10 +39,13 @@
     <button class="icon-btn hermes-btn" id="hermes-btn" title="Hermes: model, OpenRouter key, bots and messaging platforms">
       <span class="hermes-dot" id="hermes-dot"></span>Hermes <span id="hermes-model-short" class="count"></span>
     </button>
+    <button class="icon-btn hermes-btn" id="ollama-btn" title="Ollama: download and manage local models, run them in Claude, Codex and Hermes">
+      <span class="hermes-dot is-off" id="ollama-dot"></span>Ollama <span id="ollama-count" class="count"></span><span id="ollama-progress" class="ol-progress" hidden></span>
+    </button>
     <button class="icon-btn skills-btn" id="skills-btn" title="Browse every skill the agents load (Ctrl+Shift+S)">
       Skills <span id="skills-count" class="count"></span>
     </button>
-    <button class="icon-btn" id="palette-btn" title="Command palette (Ctrl+Shift+P)">
+    <button class="icon-btn" id="palette-btn" title="Search all commands (Ctrl+Shift+P)" aria-label="Search all commands">
       <svg viewBox="0 0 16 16"><path d="M3 4.5l3 3.5-3 3.5M8 12h5"/></svg>
     </button>
   </header>
@@ -68,7 +71,7 @@
         <div><dt><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>Shift</kbd><kbd>←↑→↓</kbd></dt><dd>resize focused</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Enter</kbd></dt><dd>zoom focused</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>B</kbd></dt><dd>broadcast typing to all</dd></div>
-        <div><dt>drag a header</dt><dd>dock to any edge, or swap</dd></div>
+        <div><dt>drag a header</dt><dd>move to any edge, or swap two terminals</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>R</kbd></dt><dd>rename terminal (or double-click title)</dd></div>
         <div><dt><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>S</kbd></dt><dd>skills list</dd></div>
       </dl>
@@ -79,7 +82,7 @@
     <span id="foot-count"></span>
     <span id="foot-broadcast" class="broadcast" hidden>BROADCAST — typing goes to every terminal · Ctrl+Shift+B to stop</span>
     <span class="bar-fill"></span>
-    <span id="foot-mem" title="Working set of every Eisa Bots process (main, renderer, GPU)"></span>
+    <span id="foot-mem" title="Memory used by the Eisa Bots app itself. Agents and local models use more."></span>
   </footer>
 
   <aside class="drawer" id="drawer" hidden>
@@ -89,7 +92,7 @@
         <svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>
       </button>
     </header>
-    <p class="drawer-note">Loaded natively by every Claude, Codex and Hermes terminal. <kbd>↑</kbd><kbd>↓</kbd> pick, <kbd>Enter</kbd> or click types the command into the focused terminal.</p>
+    <p class="drawer-note">Available in every Claude, Codex and Hermes terminal. <kbd>↑</kbd><kbd>↓</kbd> pick, <kbd>Enter</kbd> or click types the command into the focused terminal.</p>
     <ul id="skill-list"></ul>
   </aside>
 
@@ -123,28 +126,72 @@
       <h2>Bots <button class="btn small" id="bots-open-all" title="Open every bot's Bot Chat side by side (fills free slots)">Open all</button></h2>
       <ul class="bot-list" id="bot-list"></ul>
       <form class="bot-form" id="bot-form" autocomplete="off">
-        <input id="bot-name" placeholder="name, e.g. researcher" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required spellcheck="false" aria-label="Bot name">
-        <input id="bot-title" placeholder="Friendly name (optional)" aria-label="Friendly name">
+        <input id="bot-name" placeholder="Short id, e.g. researcher" title="Lowercase letters, digits, - and _ only, no spaces" pattern="[a-z0-9][a-z0-9_\-]{0,63}" required spellcheck="false" aria-label="Bot name">
+        <input id="bot-title" placeholder="Display name (optional)" aria-label="Display name">
         <input id="bot-description" placeholder="Role, e.g. Reads docs and writes findings" aria-label="Role">
         <button class="btn" type="submit">New bot</button>
       </form>
-      <p class="drawer-note">A bot is a Hermes profile with its own memory, skills and model. Bots open side by side message each other with <code>message_agent</code>.</p>
+      <p class="drawer-note">A bot is a separate Hermes assistant with its own memory, skills and model. Bots that are open at the same time can send each other messages.</p>
     </section>
     <section>
       <h2>Messaging and tools</h2>
       <div class="hp-actions" id="hermes-actions">
         <button class="btn" data-mode="gateway-setup" title="Telegram, Discord, Slack, WhatsApp, Signal and more">Connect platforms</button>
-        <button class="btn" data-mode="gateway" title="One gateway serves every bot on every connected platform; keep this pane open">Run gateway</button>
-        <button class="btn" data-mode="cron">Routines</button>
-        <button class="btn" data-mode="setup">Setup wizard</button>
-        <button class="btn" data-mode="doctor">Doctor</button>
+        <button class="btn" data-mode="gateway" title="Connects your bots to the platforms you set up. Keep its terminal open: closing it disconnects them.">Run messaging gateway</button>
+        <button class="btn" data-mode="cron" title="Tasks Hermes runs on a schedule">Routines</button>
+        <button class="btn" data-mode="setup" title="Hermes' own step-by-step setup">Setup wizard</button>
+        <button class="btn" data-mode="doctor" title="Checks the Hermes installation and lists problems">Doctor</button>
       </div>
+    </section>
+  </aside>
+
+  <aside class="popover hermes-panel ollama-panel" id="ollama-panel" hidden aria-label="Ollama">
+    <section>
+      <h2>Local model server <button class="btn small" id="ollama-power" type="button"></button></h2>
+      <p class="drawer-note" id="ollama-state"></p>
+      <div class="ol-options">
+        <label for="ollama-context">Context size for local models</label>
+        <select id="ollama-context" title="How much text a local model keeps in view in Claude, Codex and Hermes terminals. Larger uses more memory. Keep 65,536 or more: Codex sends about 45,000 tokens before your first word and Hermes refuses less than 64,000. The downloaded model itself is not changed. Applies to new terminals."></select>
+        <label for="ollama-thinking">Thinking level for local models</label>
+        <select id="ollama-thinking" title="How long a thinking model reasons before it answers in Claude, Codex and Hermes terminals. Off answers at once: fastest, best for simple work. Low, Medium and High are passed to the model as asked; some models, the default Qwen4 among them, only tell Off from On and think the same at all three. Applies to new terminals. Models that cannot think ignore it.">
+          <option value="off">Off: answer at once</option>
+          <option value="low">Low (default)</option>
+          <option value="medium">Medium</option>
+          <option value="high">High: think most</option>
+        </select>
+        <label for="ollama-exclusive">Close other Ollama servers when this one starts</label>
+        <button class="switch" id="ollama-exclusive" type="button" role="switch" title="On: other Ollama programs on this computer are closed when Eisa Bots starts its own (they compete for the same GPU memory). Off: they keep running."><i></i></button>
+      </div>
+      <p class="drawer-note ol-others" id="ollama-others" hidden></p>
+    </section>
+    <section>
+      <h2>Download a model</h2>
+      <button class="btn primary" id="ollama-default" type="button" hidden></button>
+      <form class="hp-row" id="ollama-pull-form" autocomplete="off">
+        <input id="ollama-pull" placeholder="Name or ollama.com link, e.g. orcarouter/Qwen4-35B-A3B-abliterated" spellcheck="false" aria-label="Model to download">
+        <button class="btn primary" type="submit">Download</button>
+      </form>
+      <ul class="ol-pulls" id="ollama-pulls"></ul>
+      <p class="drawer-note">Find models at <a href="https://ollama.com/search?c=tools" target="_blank" rel="noreferrer">ollama.com/search</a>; agents need one that lists <code>tools</code>.
+        Stored in <code id="ollama-folder"></code>.</p>
+    </section>
+    <section>
+      <h2>Models <span class="ol-total" id="ollama-total"></span></h2>
+      <div class="hp-row">
+        <input id="ollama-filter" type="search" placeholder="Filter…" spellcheck="false" aria-label="Filter models">
+        <select id="ollama-sort" aria-label="Sort models">
+          <option value="name">By name</option>
+          <option value="size">Largest first</option>
+          <option value="recent">Newest first</option>
+        </select>
+      </div>
+      <ul class="bot-list ol-models" id="ollama-models"></ul>
     </section>
   </aside>
 
   <div class="palette-scrim" id="title-dialog" hidden>
     <form class="palette title-form" id="title-form" autocomplete="off">
-      <label for="title-input" id="title-label">Name this terminal</label>
+      <label for="title-input" id="title-label">Name for the new terminal (optional)</label>
       <input id="title-input" maxlength="40" spellcheck="false" placeholder="Short title, e.g. API refactor">
       <div class="title-model">
         <label for="title-folder">Project folder</label>

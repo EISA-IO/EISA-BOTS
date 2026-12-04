@@ -74,8 +74,9 @@ switch is forwarded through the UAC relaunch (so `--remote-debugging-port` or
 `--inspect` cannot ride along), `HYDRA_ROOT` is ignored by the packaged app,
 PowerShell 7 is taken from `Program Files` only, links open in the normal
 (non-admin) browser, IPC is accepted only from the app's own page, and
-Claude is pointed at the Headroom proxy only when the program listening on its
-port lives inside the Hydra folder. Agents still run with the app's admin
+Codex is pointed at the Headroom proxy, and a terminal at the local Ollama
+server, only when the program listening on that port lives inside the Hydra
+folder. Agents still run with the app's admin
 rights, and the folder should only be writable by you: on a shared PC, run
 `icacls <hydra-folder>` and remove write access for other accounts.
 
@@ -137,6 +138,45 @@ in. A session that never got a message starts fresh. Evidence of crashes goes
 to `data\logs\eisa-bots.log` and minidumps to `data\eisa-bots-profile\crashes\`
 (never uploaded).
 
+## Local models (Ollama)
+
+Eisa Bots carries its own Ollama (`runtime\ollama`, fetched by `npm run
+bootstrap`) and runs it on its own port, 11534 (`ollamaPort` in
+`data\settings.txt`), with its models in `data\ollama\models`. It is separate
+from any other Ollama on the computer; by default it closes the others when it
+starts, because they compete for the same GPU memory (the switch is in the
+Ollama panel). The server starts when a terminal needs it or a download begins.
+
+The Ollama panel (top bar) downloads, lists, renames and deletes models. One
+button fetches the default model, `orcarouter/Qwen4-35B-A3B-abliterated` (about
+33 GB on disk; it needs that much GPU or unified memory to run well). A
+download always shows its progress: in the panel, as a badge on the Ollama
+button, and on the taskbar icon.
+
+Any installed model that lists `tools` appears in the model choices of Claude
+Code, Codex and Hermes. A terminal on a local model:
+
+- runs on a copy of the model named `<model>-ctx<n>` that states the context
+  size from the panel (65,536 tokens by default). The copy shares the model's
+  files and costs no disk. Without it Codex does not fit (its first request is
+  about 45,000 tokens), Hermes refuses the model (it wants 64,000), and Hermes
+  cannot tell when to compress the conversation;
+- runs without RTK, Caveman and Headroom, which are tuned for cloud models;
+- uses the panel's **Thinking level** (Off, Low, Medium, High; Low by
+  default). It reaches Codex as `model_reasoning_effort`, Hermes as
+  `--reasoning` and Claude Code as `--effort`. Claude Code cannot ask a model
+  not to think, so for Off its requests pass through a small forwarder inside
+  the app that adds that instruction. Some models, the default one among them,
+  only tell Off from On and think the same at Low, Medium and High.
+
+## Claude Remote Control
+
+Claude terminals always talk to Anthropic directly, never through Headroom, so
+`/remote-control` works in any of them (Claude refuses it behind a proxy). The
+palette command "Claude Code with Remote Control" starts a terminal with it
+already on. It needs a claude.ai subscription login made inside Eisa Bots; a
+login copied from another install signs both out when its token renews.
+
 ## Tools
 
 Type `/eisa-toolbox` in any Claude terminal for the full guide: what every
@@ -194,8 +234,8 @@ npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (HyperFrames, Caveman, Claude-BugHunter,
                         # app-store-compliance, claude-seo), Hallmark,
                         # Impeccable, portable Git and Python (Windows), RTK,
-                        # uv + Headroom, Hermes Agent, and Eisa's own
-                        # skills and shims from bundled\) into runtime\ and
+                        # uv + Headroom, Hermes Agent, Ollama, and Eisa's
+                        # own skills and shims from bundled\) into runtime\ and
                         # data\ — run this once after cloning or pulling on a
                         # new machine
 npm start              # run from source (dev)
@@ -235,8 +275,29 @@ every tool runs, the app's own checks find all four agents (including the
 Mac layouts of Hermes Agent's Python and Headroom's venv), typecheck and
 tests pass, and the app packages.
 
+Ollama on a Mac: `npm run bootstrap` unpacks the official `ollama-darwin.tgz`
+(universal, checked against the release's sha256) into `runtime/ollama`. The
+app starts it the same way as on Windows (own port, models in
+`data/ollama/models`). The Mac-only parts are in `src/main/ports.js` (`lsof`
+and `ps` in place of `netstat` and PowerShell, to check that the program on a
+port is Eisa's own) and `src/main/ollama.js` (finding and closing another
+Ollama, including the menu bar app). These were written on Windows and have
+not run on a Mac yet: the workflow's "Check the installed tools" step starts
+the server, reads its status and stops it, and is the first thing to run.
+
+Written on Windows and still to be checked on a Mac (a code review flagged them):
+
+- the top bar now leaves room for the traffic lights on the left (`titlebar-area-x` in `styles.css`);
+- shortcut hints read Control and Option on a Mac (`macKeyNames` in `renderer/app.js`); the shortcuts themselves use Control, not Command;
+- terminals add `/opt/homebrew/bin` and `/usr/local/bin` to `PATH`, but `zsh -l` runs `path_helper`, which may put the system folders ahead of the bundled tools (check `which python3` in a shell terminal);
+- terminals run with `HOME` set to `data/`: check that the Claude login (Mac Keychain) survives between terminals;
+- after unzipping a portable package elsewhere, links under `data/uv/bin` may still point into the old folder (`relocate.js` repoints venvs only);
+- log rolling copies and empties a log instead of renaming it, and crash dumps are pruned from `crashes/completed`, `pending` and `new` (`janitor.js`).
+
 To continue on an actual Mac:
-1. `git clone` this repo, `cd lite`, `npm install && npm run bootstrap`.
+1. Make an empty folder (for example `~/EisaBots`) and `git clone` this repo
+   into it as `lite`: bootstrap writes `runtime/` and `data/` next to `lite`,
+   not inside it. Then `cd lite` and `npm install && npm run bootstrap`.
 2. `xcode-select --install` (clang, for whisper.cpp) and `brew install cmake`
    if bootstrap says they're missing.
 3. `npm start` (or open the packaged `.app`); `node scripts/ui-smoke.mjs`

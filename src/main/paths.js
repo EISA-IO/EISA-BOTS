@@ -85,6 +85,13 @@ export const HERMES_HOME = path.join(DATA_DIR, 'eisa-hermes');
 // (step 10); rtk has no .exe on Mac.
 export const RTK_EXE = path.join(DATA_DIR, 'bin', IS_WIN ? 'rtk.exe' : 'rtk');
 
+// Ollama (runtime/ollama): the local-model server Eisa Bots runs on its own
+// port. Its models and everything else it writes stay in data/ollama.
+export const OLLAMA_DIR = path.join(RUNTIME_DIR, 'ollama');
+export const OLLAMA_EXE = path.join(OLLAMA_DIR, IS_WIN ? 'ollama.exe' : 'ollama');
+export const OLLAMA_HOME = path.join(DATA_DIR, 'ollama');
+export const OLLAMA_MODELS_DIR = path.join(OLLAMA_HOME, 'models');
+
 /** uv keeps its tools, managed Pythons and cache here, never in the user profile. */
 export const UV_DIR = path.join(DATA_DIR, 'uv');
 export const HEADROOM_VENV = path.join(UV_DIR, 'tools', 'headroom-ai');

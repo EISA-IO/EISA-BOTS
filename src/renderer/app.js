@@ -16,6 +16,9 @@ import { Palette, escapeHtml } from './palette.js';
 /** @typedef {import('./bridge.js').LiteState} LiteState */
 /** @typedef {import('./bridge.js').HermesStatus} HermesStatus */
 /** @typedef {import('./bridge.js').OpenRouterModel} OpenRouterModel */
+/** @typedef {import('./bridge.js').OllamaStatus} OllamaStatus */
+/** @typedef {import('./bridge.js').LocalModel} LocalModel */
+/** @typedef {import('./bridge.js').PullProgress} PullProgress */
 /** @typedef {import('./bridge.js').SpawnRequest} SpawnRequest */
 /** @typedef {import('./bridge.js').Workspace} Workspace */
 /** @typedef {import('./bridge.js').InitPayload} InitPayload */
@@ -68,6 +71,25 @@ const ui = {
   hermesKeyFile: byId('hermes-key-file'),
   botList: byId('bot-list'),
   botForm: /** @type {HTMLFormElement} */ (byId('bot-form')),
+  ollamaBtn: byId('ollama-btn'),
+  ollamaDot: byId('ollama-dot'),
+  ollamaCount: byId('ollama-count'),
+  ollamaProgress: byId('ollama-progress'),
+  ollamaPanel: byId('ollama-panel'),
+  ollamaPower: byId('ollama-power'),
+  ollamaState: byId('ollama-state'),
+  ollamaContext: /** @type {HTMLSelectElement} */ (byId('ollama-context')),
+  ollamaThinking: /** @type {HTMLSelectElement} */ (byId('ollama-thinking')),
+  ollamaExclusive: byId('ollama-exclusive'),
+  ollamaOthers: byId('ollama-others'),
+  ollamaPull: /** @type {HTMLInputElement} */ (byId('ollama-pull')),
+  ollamaPulls: byId('ollama-pulls'),
+  ollamaFolder: byId('ollama-folder'),
+  ollamaDefault: byId('ollama-default'),
+  ollamaTotal: byId('ollama-total'),
+  ollamaFilter: /** @type {HTMLInputElement} */ (byId('ollama-filter')),
+  ollamaSort: /** @type {HTMLSelectElement} */ (byId('ollama-sort')),
+  ollamaModels: byId('ollama-models'),
   restore: byId('restore'),
   restoreMsg: byId('restore-msg'),
   restoreBtn: byId('restore-btn'),
@@ -87,6 +109,8 @@ const app = {
   /** @type {LiteState} */ state: { folder: '', recent: [], defaultAgent: 'claude', renderer: 'lean', hermesModel: '' },
   /** @type {HermesStatus} */ hermes: { key: { set: false, valid: null, hint: '', file: '' }, bots: [] },
   /** @type {OpenRouterModel[]} */ models: [],
+  /** @type {OllamaStatus | undefined} */ ollama: undefined,
+  /** @type {Map<string, PullProgress>} Model downloads in flight (or failed, until dismissed), by key. */ pulls: new Map(),
   maxTerminals: 8,
   /** @type {Map<number, Pane>} */ panes: new Map(),
   /** @type {Map<number, Pane>} */ byPty: new Map(),
@@ -146,6 +170,9 @@ async function start() {
   bindKeys();
   bindChrome();
   bindHermes();
+  bindOllama();
+  hydra.onOllamaProgress(onPull);
+  void refreshOllama();
   new ResizeObserver(() => layoutNow()).observe(ui.stage);
   layoutNow();
 
@@ -183,25 +210,33 @@ async function start() {
 /**
  * @param {string} agentId
  * @param {{ target?: number, side?: Side }} [where]  Omit to auto-place.
- * @param {{ mode?: string, profile?: string }} [hermes]  Hermes only: what to run, as which bot.
+ * @param {{ mode?: string, profile?: string, model?: string }} [options]  mode, profile: Hermes only, what to
+ *   run and as which bot. model: preselected in the dialog (a local model opened from the Ollama panel).
  */
-async function spawn(agentId, where, hermes = {}) {
+async function spawn(agentId, where, options = {}) {
+  const { model: preset, ...hermes } = options;
   const available = app.agents.find((a) => a.id === agentId && a.available);
-  if (!available) return toast(`${agentId} is not available`);
-  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
+  if (!available) return toast(`${app.agents.find((a) => a.id === agentId)?.label ?? agentId} is not installed in this copy of Eisa Bots`);
+  if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
   // A warning, not a block: a bot may run on a provider set up in Hermes' own wizard.
-  if (agentId === 'hermes' && !keyUsable() && (hermes.mode ?? 'chat') === 'chat') {
+  // A local model needs no key at all.
+  const local = (preset ?? app.state.hermesModel).startsWith('ollama:');
+  if (agentId === 'hermes' && !local && !keyUsable() && (hermes.mode ?? 'chat') === 'chat') {
     toast(app.hermes.key.set ? 'OpenRouter rejected the saved key: paste a new one in the Hermes panel'
       : 'No OpenRouter key yet: add it in the Hermes panel');
   }
-  const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) } : available;
-  const choice = await askLaunch(agent, hermes);
+  const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) }
+    // Remote Control needs Claude's own cloud: no local models in its list.
+    : agentId === 'claude' && hermes.mode === 'remote'
+      ? { ...available, label: 'Claude Code · Remote Control', models: available.models?.filter((m) => !m.id.startsWith('ollama:')) }
+      : available;
+  const choice = await askLaunch(agent, hermes, preset);
   if (choice === null) {
     if (app.focused !== undefined) focusPane(app.focused);
     return false;
   }
   // The dialog is a pause; another spawn may have filled the last slot meanwhile.
-  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
+  if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
 
   // The folder picked in the dialog becomes the working folder (top bar,
   // recent list, next dialog's default) and this terminal's own folder.
@@ -243,11 +278,11 @@ async function placeAndStart(pane, where) {
 async function buildPortable() {
   const agent = app.agents.find((a) => a.id === 'pwsh' && a.available);
   if (!agent) return toast('The shell is not available');
-  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
-  toast('Pick the drive or folder for the package (needs about 15 GB free)');
+  if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
+  toast('Pick where to save the package (about 20 GB). It contains your logins: keep it private.');
   const dest = await hydra.browseFolder();
   if (!dest) return;
-  if (app.panes.size >= app.maxTerminals) return toast(`Eisa Bots runs at most ${app.maxTerminals} terminals`);
+  if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
   await placeAndStart(createPane({ agent: 'pwsh', mode: 'portable', folder: dest }, 'Portable package', agent));
 }
 
@@ -304,8 +339,11 @@ async function startProcess(pane) {
     pane.setBadges(badgesFor(pane));
     if (result.resumed) toast(`${pane.displayTitle}: previous conversation resumed`);
   } catch (error) {
-    pane.exited(-1);
-    toast(String(error instanceof Error ? error.message : error).replace(/^Error invoking remote method '[^']+': /, ''));
+    // The reason stays on the pane: a toast is gone in seconds, and the next
+    // pane's toast replaces it when several are restored at once.
+    const reason = errorText(error);
+    pane.exited(-1, `Could not start: ${reason}`);
+    toast(reason);
   } finally {
     starting.delete(pane.id);
   }
@@ -324,7 +362,7 @@ function requestClose(pane) {
   const running = pane.ptyId !== undefined && ['claude', 'codex', 'hermes'].includes(pane.agent.id);
   if (running && !(closeArmed?.id === pane.id && performance.now() - closeArmed.at < 2000)) {
     closeArmed = { id: pane.id, at: performance.now() };
-    return toast(`Press again to end this ${pane.agent.label} session`);
+    return toast(`Close it again within 2 seconds to end this ${pane.agent.label} session`);
   }
   closeArmed = undefined;
   closePane(pane);
@@ -347,6 +385,9 @@ function closePane(pane) {
   focusPane(next);
 }
 
+/** What xterm sends by itself: device/cursor reports, focus events, OSC and DCS replies. */
+const TERMINAL_REPLY = /^\x1b(?:\[[?>]?[\d;]*[cRn]|\[[IO]|\][^\x07\x1b]*(?:\x07|\x1b\\)|P[^\x1b]*\x1b\\)$/;
+
 /** @type {import('./pane.js').PaneHooks} */
 const paneHooks = {
   focus: (pane) => { if (app.focused !== pane.id) focusPane(pane.id); },
@@ -354,7 +395,11 @@ const paneHooks = {
   restart: (pane) => void startProcess(pane),
   changed: () => { renderMinimap(); scheduleSave(); },
   input: (pane, data) => {
-    if (!app.broadcast) {
+    // Broadcast copies what the user types in the focused terminal. xterm's
+    // own answers to a program (cursor position, focus in/out, colour
+    // queries) arrive here too, from every pane: those go to their own
+    // terminal only, never into the other agents' prompts.
+    if (!app.broadcast || pane.id !== app.focused || pane.ptyId === undefined || TERMINAL_REPLY.test(data)) {
       if (pane.ptyId !== undefined) hydra.write(pane.ptyId, data);
       return;
     }
@@ -397,8 +442,9 @@ function toggleZoom(id) {
 /** @param {Pane} pane */
 function badgesFor(pane) {
   const on = (/** @type {string} */ id) => app.tools.find((t) => t.id === id)?.agents.includes(pane.agent.id);
-  const model = pane.launch.model && escapeHtml(pane.launch.model.split('/').pop() ?? pane.launch.model);
-  return [model, on('rtk') && 'rtk', on('caveman') && 'cave', pane.headroom && 'hdrm'].filter((b) => typeof b === 'string');
+  const local = pane.launch.model?.startsWith('ollama:');
+  const model = pane.launch.model && escapeHtml(pane.launch.model.replace(/^ollama:/, '').split('/').pop() ?? pane.launch.model);
+  return [model, local && 'local', !local && on('rtk') && 'rtk', !local && on('caveman') && 'cave', pane.headroom && 'hdrm'].filter((b) => typeof b === 'string');
 }
 
 // ---------------------------------------------------------------- title
@@ -413,9 +459,10 @@ let launchDialogRun = 0;
  * configured one), or null when cancelled.
  * @param {AgentInfo} agent
  * @param {{ mode?: string }} hermes
+ * @param {string} [preset]  Model the dialog opens on, when the agent offers it.
  * @returns {Promise<{ title: string, model: string, folder: string } | null>}
  */
-function askLaunch(agent, hermes) {
+function askLaunch(agent, hermes, preset) {
   const dialog = byId('title-dialog');
   const form = /** @type {HTMLFormElement} */ (byId('title-form'));
   const input = /** @type {HTMLInputElement} */ (byId('title-input'));
@@ -430,16 +477,18 @@ function askLaunch(agent, hermes) {
   };
   let folder = app.state.folder;
   fillFolders(folder);
-  byId('title-label').textContent = `Name this ${agent.label} terminal`;
+  byId('title-label').textContent = `Name for the new ${agent.label} terminal (optional)`;
   input.value = '';
   // Only Hermes' chat takes --model; bots, routines and the wizards run on their own pins.
   const pickable = agent.id === 'hermes' ? (hermes.mode ?? 'chat') === 'chat' : Boolean(agent.models?.length);
   const dialogRun = ++launchDialogRun;
   const fill = () => {
-    const choices = agent.id === 'hermes' ? app.models.map((m) => ({ id: m.id, label: m.id })) : agent.models ?? [];
+    // Hermes: its local models (from main), then OpenRouter's catalogue (fetched here).
+    const choices = agent.id === 'hermes' ? [...(agent.models ?? []), ...app.models.map((m) => ({ id: m.id, label: m.id }))] : agent.models ?? [];
     select.innerHTML = [`<option value="">Default · ${escapeHtml(agent.model ?? 'agent default')}</option>`,
       ...choices.filter((m) => m.id !== agent.model).map((m) =>
-        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label === m.id ? m.id : `${m.label} · ${m.id}`)}</option>`)].join('');
+        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label === m.id || m.id.startsWith('ollama:') ? m.label : `${m.label} · ${m.id}`)}</option>`)].join('');
+    if (preset && choices.some((m) => m.id === preset && m.id !== agent.model)) select.value = preset;
   };
   byId('title-model-row').hidden = !pickable;
   if (pickable) {
@@ -483,9 +532,9 @@ function askLaunch(agent, hermes) {
 /** @param {{ mode?: string, profile?: string }} hermes */
 function hermesLabel({ mode = 'chat', profile }) {
   const bot = app.hermes.bots.find((b) => b.name === (profile ?? 'default'));
-  const who = bot && bot.name !== 'default' ? bot.title : 'hermes';
+  const who = bot && bot.name !== 'default' ? bot.title : 'Hermes';
   if (mode === 'bot') return `Bot · ${who}`;
-  if (mode === 'chat') return `Hermes · ${who}`;
+  if (mode === 'chat') return who === 'Hermes' ? 'Hermes' : `Hermes · ${who}`;
   return `${HERMES_MODE_LABELS[mode] ?? mode}${profile && profile !== 'default' ? ` · ${who}` : ''}`;
 }
 
@@ -515,7 +564,7 @@ async function openAllBots() {
     // Esc on one bot's dialog stops the whole run, not just that bot.
     if ((await spawnHermes('bot', bot.name)) === false) return;
   }
-  if (todo.length > free) toast(`${todo.length - free} bot${todo.length - free === 1 ? '' : 's'} did not fit (8 terminals max)`);
+  if (todo.length > free) toast(`${todo.length - free} bot${todo.length - free === 1 ? '' : 's'} did not fit (all ${app.maxTerminals} terminals are in use; close one and press Open all again)`);
 }
 
 /** A saved key OpenRouter has not rejected (unknown counts as usable, e.g. offline). */
@@ -542,7 +591,7 @@ function renderHermes() {
         <code>@${escapeHtml(b.name === 'default' ? 'hermes' : b.name)}</code>
         <p>${escapeHtml(b.description)}</p></div>
       <span class="bot-acts">
-        <button class="btn small" data-mode="bot" title="Open this bot's permanent Bot Chat">Chat</button>
+        <button class="btn small" data-mode="bot" title="Open this bot's main chat (it keeps its history)">Chat</button>
         <button class="btn small" data-mode="cron" title="This bot's scheduled routines">Routines</button>
       </span>
     </li>`).join('');
@@ -564,6 +613,15 @@ function bindHermes() {
   byId('bots-open-all').addEventListener('click', () => { toggleHermes(false); void openAllBots(); });
   byId('hermes-key-form').addEventListener('submit', async (event) => {
     event.preventDefault();
+    // An empty field removes the saved key: ask twice, a stray Enter must not do it.
+    if (!ui.hermesKey.value.trim()) {
+      if (!app.hermes?.key.set) return toast('Paste an OpenRouter key first');
+      if (performance.now() - keyClearArmed > 4000) {
+        keyClearArmed = performance.now();
+        return toast('Press Save again to remove the saved OpenRouter key');
+      }
+    }
+    keyClearArmed = -Infinity;
     try {
       app.hermes = await hydra.setOpenRouterKey(ui.hermesKey.value);
       ui.hermesKey.value = '';
@@ -582,7 +640,7 @@ function bindHermes() {
       app.hermes = await hydra.createBot({ name, title: field('bot-title').value, description: field('bot-description').value });
       ui.botForm.reset();
       renderHermes();
-      toast(`Bot ${name} ready: Chat opens its Bot Chat`);
+      toast(`Bot ${name} is ready. Click Chat next to it to talk to it.`);
     } catch (error) {
       toast(errorText(error));
     }
@@ -606,6 +664,311 @@ function bindHermes() {
   });
 }
 
+// ---------------------------------------------------------------- ollama
+//
+// The panel for Eisa's own Ollama server (main/ollama.js): download, pin,
+// rename, unload and delete local models, and open an agent on one.
+
+const CONTEXT_CHOICES = [32768, 65536, 131072, 262144];
+/** Models whose configuration is unfolded in the list. */
+const shownConfig = new Set();
+/** @type {string | undefined} The model being renamed in place. */
+let renaming;
+/** @type {{ name: string, at: number } | undefined} Deleting takes a second press, like closing an agent. */
+let deleteArmed;
+/** When an empty key field was last submitted (ms), so the second press removes the key. */
+let keyClearArmed = -Infinity;
+
+/** @param {number} bytes */
+const diskSize = (bytes) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`);
+
+/** @param {OllamaStatus} status */
+function applyOllama(status) {
+  const before = app.ollama?.models.map((m) => m.name).join('\n');
+  app.ollama = status;
+  renderOllama();
+  // The model dropdowns offer local models: fetch them again when the set changed.
+  if (before !== status.models.map((m) => m.name).join('\n')) {
+    void hydra.agents().then((agents) => { app.agents = agents; renderSpawners(); });
+  }
+}
+
+/** @param {boolean} [start]  Bring the server up first. */
+async function refreshOllama(start = false) {
+  try {
+    applyOllama(await hydra.ollamaStatus(start));
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+/**
+ * Shows the status one Ollama change answers with, or its error.
+ * @param {Promise<OllamaStatus>} change
+ * @param {string} [done]  Said when it worked.
+ */
+async function ollamaDo(change, done) {
+  try {
+    applyOllama(await change);
+    if (done) toast(done);
+  } catch (error) {
+    toast(errorText(error));
+    renderOllama();
+  }
+}
+
+/** The one model Eisa Bots offers with a single click. */
+const DEFAULT_LOCAL_MODEL = 'orcarouter/Qwen4-35B-A3B-abliterated';
+
+function renderOllama() {
+  const s = app.ollama;
+  if (!s) return;
+  const count = `${s.models.length} local model${s.models.length === 1 ? '' : 's'}`;
+  ui.ollamaDot.classList.toggle('is-off', !s.running);
+  ui.ollamaCount.textContent = String(s.models.length);
+  ui.ollamaBtn.title = `Ollama · ${s.running ? `running on port ${s.port}` : 'stopped; starts when a terminal needs it'} · ${count}`;
+  ui.ollamaPower.hidden = !s.installed;
+  ui.ollamaPower.textContent = s.running ? 'Stop' : 'Start';
+  ui.ollamaPower.title = s.running ? 'Stop the local model server. Terminals on a local model stop answering until it starts again.' : 'Start the local model server';
+  ui.ollamaState.textContent = !s.installed ? 'Ollama is missing from this copy of Eisa Bots (the runtime/ollama folder is empty).'
+    : s.running ? `Running on 127.0.0.1:${s.port} · Ollama ${s.version ?? ''} · Eisa Bots' own server and models, separate from any other Ollama.`
+      : `Stopped. Starts on port ${s.port} when a terminal uses a local model or a download begins.`;
+  ui.ollamaContext.innerHTML = [...new Set([...CONTEXT_CHOICES, s.context])].sort((a, b) => a - b)
+    .map((n) => `<option value="${n}">${n.toLocaleString('en')} tokens</option>`).join('');
+  ui.ollamaContext.value = String(s.context);
+  ui.ollamaThinking.value = s.thinking;
+  ui.ollamaExclusive.classList.toggle('is-on', s.exclusive);
+  ui.ollamaExclusive.setAttribute('aria-checked', String(s.exclusive));
+  ui.ollamaOthers.hidden = s.others.length === 0;
+  ui.ollamaOthers.innerHTML = `Another Ollama is running: ${s.others.map((p) => `<code>${escapeHtml(p)}</code>`).join(', ')}
+    <button class="btn small" type="button" data-act="stop-others" title="Stops that program now. Anything using it loses its loaded models.">Close the other Ollama</button>`;
+  ui.ollamaFolder.textContent = s.folder;
+  ui.ollamaDefault.hidden = s.models.some((m) => m.name.toLowerCase().replace(/:latest$/, '') === DEFAULT_LOCAL_MODEL.toLowerCase())
+    || [...app.pulls.keys()].some((key) => key.toLowerCase().startsWith(DEFAULT_LOCAL_MODEL.toLowerCase()));
+  ui.ollamaDefault.textContent = `Download the default model (${DEFAULT_LOCAL_MODEL})`;
+  ui.ollamaTotal.textContent = s.models.length ? `${s.models.length} · ${diskSize(s.models.reduce((sum, m) => sum + m.size, 0))}` : '';
+  renderOllamaModels();
+  renderPulls();
+}
+
+function renderOllamaModels() {
+  const s = app.ollama;
+  if (!s) return;
+  const query = ui.ollamaFilter.value.trim().toLowerCase();
+  /** @type {Record<string, (a: LocalModel, b: LocalModel) => number>} */
+  const orders = {
+    name: (a, b) => a.name.localeCompare(b.name),
+    size: (a, b) => b.size - a.size,
+    recent: (a, b) => Date.parse(b.modified) - Date.parse(a.modified),
+  };
+  const order = orders[ui.ollamaSort.value] ?? orders.name;
+  // Pinned models first, then the chosen order.
+  const models = s.models
+    .filter((m) => !query || `${m.name} ${m.params} ${m.quant} ${m.capabilities.join(' ')}`.toLowerCase().includes(query))
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite) || order(a, b));
+  const runners = app.agents.filter((a) => a.available && ['claude', 'codex', 'hermes'].includes(a.id));
+  ui.ollamaModels.innerHTML = models.map((m) => {
+    const name = escapeHtml(m.name);
+    const tools = m.capabilities.includes('tools');
+    const context = m.numCtx && m.numCtx !== m.agentContext
+      ? `context ${m.numCtx.toLocaleString('en')} (${m.agentContext.toLocaleString('en')} for agents)`
+      : `context ${m.agentContext.toLocaleString('en')}`;
+    const facts = [...m.capabilities.filter((c) => c !== 'completion'), context,
+      m.loaded ? `in memory${m.vram ? `, ${diskSize(m.vram)} on the GPU` : ''}` : ''].filter(Boolean).join(' · ');
+    return `
+    <li data-model="${name}" class="${m.loaded ? 'is-loaded' : ''}">
+      <div class="ol-head">
+        <button class="ol-star ${m.favorite ? 'is-on' : ''}" type="button" data-act="favorite" aria-pressed="${m.favorite}"
+          title="${m.favorite ? 'Unpin' : 'Pin to the top of the list'}">${m.favorite ? '★' : '☆'}</button>
+        ${renaming === m.name
+          ? `<input data-rename value="${name}" maxlength="150" spellcheck="false" aria-label="New name for ${name}" title="Enter renames · Esc cancels">`
+          : `<strong title="${name}">${name}</strong>`}
+        <span class="ol-meta">${escapeHtml([diskSize(m.size), m.params, m.quant].filter(Boolean).join(' · '))}</span>
+      </div>
+      <p class="ol-caps">${escapeHtml(facts)}${tools ? '' : ' · <span class="is-warn">no tool calling, so agents cannot use it</span>'}</p>
+      <div class="ol-acts">
+        ${tools ? runners.map((a) => `<button class="btn small" type="button" data-act="run" data-agent="${a.id}"
+          title="New ${escapeHtml(a.label)} terminal on this model">${escapeHtml(a.label.split(' ')[0])}</button>`).join('') : ''}
+        <span class="ol-gap"></span>
+        <button class="btn small" type="button" data-act="config" title="The settings this model runs with">Config</button>
+        ${m.loaded ? '<button class="btn small" type="button" data-act="unload" title="Free its memory now instead of after 30 idle minutes">Unload</button>' : ''}
+        <button class="btn small" type="button" data-act="rename">Rename</button>
+        <button class="btn small" type="button" data-act="delete">Delete</button>
+      </div>
+      ${shownConfig.has(m.name) ? `<pre class="ol-params">${escapeHtml(m.parameters.trim() || 'No settings of its own: Ollama\'s defaults.')}</pre>` : ''}
+    </li>`;
+  }).join('') || `<li class="ol-none">${s.models.length ? 'No model matches.' : 'No local models yet. Download one above.'}</li>`;
+  const input = ui.ollamaModels.querySelector('input[data-rename]');
+  if (input instanceof HTMLInputElement) {
+    input.focus();
+    input.select();
+  }
+}
+
+/**
+ * Download rows are patched in place: progress arrives four times a second,
+ * and a rebuilt Stop button would swallow the click that lands between two.
+ */
+function renderPulls() {
+  const rows = [...app.pulls.values()];
+  const shape = rows.map((p) => `${p.key}|${p.error ?? ''}`).join('\n');
+  if (ui.ollamaPulls.dataset.shape !== shape) {
+    ui.ollamaPulls.dataset.shape = shape;
+    ui.ollamaPulls.innerHTML = rows.map((p) => `
+      <li data-key="${escapeHtml(p.key)}">
+        <div class="ol-pull-head"><strong></strong><span></span>
+          <button class="btn small" type="button" data-act="${p.error ? 'dismiss' : 'stop'}"
+            title="${p.error ? '' : 'What it fetched is kept for a week; downloading again resumes'}">${p.error ? 'Dismiss' : 'Stop'}</button></div>
+        ${p.error ? `<p class="ol-caps"><span class="is-warn">${escapeHtml(p.error)}</span></p>` : '<div class="sv-bar"><i></i></div>'}
+      </li>`).join('');
+  }
+  rows.forEach((p, i) => {
+    const row = ui.ollamaPulls.children[i];
+    const percent = p.total ? Math.min(100, (p.completed / p.total) * 100) : 0;
+    /** @type {HTMLElement} */ (row.querySelector('strong')).textContent = p.name;
+    /** @type {HTMLElement} */ (row.querySelector('span')).textContent = p.error ? 'failed'
+      : p.total ? `${diskSize(p.completed)} of ${diskSize(p.total)} · ${percent.toFixed(0)}%` : p.status || 'starting…';
+    const bar = row.querySelector('.sv-bar i');
+    if (bar instanceof HTMLElement) bar.style.width = `${percent.toFixed(1)}%`;
+  });
+  // The same, in short, on the Ollama button: in view with the panel closed.
+  const active = rows.filter((p) => !p.error);
+  const completed = active.reduce((sum, p) => sum + p.completed, 0);
+  const total = active.reduce((sum, p) => sum + p.total, 0);
+  ui.ollamaProgress.hidden = rows.length === 0;
+  ui.ollamaProgress.classList.toggle('is-warn', active.length === 0);
+  ui.ollamaProgress.textContent = !active.length ? 'download failed' : total ? `↓ ${Math.floor((completed / total) * 100)}%` : '↓ …';
+  ui.ollamaProgress.title = rows.map((p) => `${p.name}: ${p.error ? `failed: ${p.error}` : p.total ? `${diskSize(p.completed)} of ${diskSize(p.total)}` : p.status || 'starting…'}`).join('\n');
+}
+
+/** @param {PullProgress} progress */
+function onPull(progress) {
+  if (progress.done && !progress.error) {
+    app.pulls.delete(progress.key);
+    toast(`${progress.name} downloaded`);
+    void refreshOllama();
+  } else {
+    // A failure stays in the list until dismissed: its reason can be long.
+    app.pulls.set(progress.key, progress);
+  }
+  renderPulls();
+}
+
+/** @param {boolean} [open] */
+function toggleOllama(open = ui.ollamaPanel.hidden === true) {
+  ui.ollamaPanel.hidden = !open;
+  ui.ollamaBtn.classList.toggle('is-active', open);
+  renaming = undefined;
+  if (!open) return focusPane(app.focused);
+  const anchor = ui.ollamaBtn.getBoundingClientRect();
+  ui.ollamaPanel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - ui.ollamaPanel.offsetWidth - 8))}px`;
+  // Looking does not start the server (starting it closes other Ollama servers).
+  void refreshOllama();
+}
+
+function bindOllama() {
+  ui.ollamaBtn.addEventListener('click', () => toggleOllama());
+  ui.ollamaPower.addEventListener('click', () => {
+    if (app.ollama?.running) void ollamaDo(hydra.ollamaStop(), 'Ollama stopped: its models left memory');
+    else void ollamaDo(hydra.ollamaStatus(true), 'Ollama started');
+  });
+  ui.ollamaContext.addEventListener('change', () => {
+    void ollamaDo(hydra.ollamaContext(Number(ui.ollamaContext.value)), 'Context saved: new local-model terminals use it');
+  });
+  ui.ollamaThinking.addEventListener('change', () => {
+    const level = /** @type {import('./bridge.js').OllamaStatus['thinking']} */ (ui.ollamaThinking.value);
+    void ollamaDo(hydra.ollamaThinking(level), level === 'off' ? 'Thinking off: new local-model terminals answer at once' : `Thinking ${level}: new local-model terminals use it`);
+  });
+  ui.ollamaExclusive.addEventListener('click', () => {
+    const on = !app.ollama?.exclusive;
+    void ollamaDo(hydra.ollamaExclusive(on), on ? 'On: other Ollama programs are closed when this one starts' : 'Off: other Ollama programs are left running');
+  });
+  ui.ollamaOthers.addEventListener('click', (event) => {
+    if (/** @type {HTMLElement} */ (event.target).closest('[data-act="stop-others"]')) void ollamaDo(hydra.ollamaStopOthers(), 'Other Ollama closed');
+  });
+  ui.ollamaDefault.addEventListener('click', async () => {
+    try {
+      ui.ollamaDefault.hidden = true;
+      await hydra.ollamaPull(DEFAULT_LOCAL_MODEL);
+    } catch (error) {
+      ui.ollamaDefault.hidden = false;
+      toast(errorText(error));
+    }
+  });
+  byId('ollama-pull-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const wanted = ui.ollamaPull.value.trim();
+    if (!wanted) return;
+    try {
+      await hydra.ollamaPull(wanted); // its row and progress arrive through onPull
+      ui.ollamaPull.value = '';
+    } catch (error) {
+      toast(errorText(error));
+    }
+  });
+  ui.ollamaPulls.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-act]');
+    const key = /** @type {HTMLElement | null | undefined} */ (button?.closest('li[data-key]'))?.dataset.key;
+    if (!(button instanceof HTMLElement) || !key) return;
+    if (button.dataset.act === 'stop') return void hydra.ollamaCancel(key);
+    app.pulls.delete(key);
+    renderPulls();
+  });
+  ui.ollamaFilter.addEventListener('input', () => renderOllamaModels());
+  ui.ollamaSort.addEventListener('change', () => renderOllamaModels());
+  ui.ollamaModels.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-act]');
+    const name = /** @type {HTMLElement | null | undefined} */ (button?.closest('li[data-model]'))?.dataset.model;
+    const model = app.ollama?.models.find((m) => m.name === name);
+    if (!(button instanceof HTMLElement) || !name || !model) return;
+    switch (button.dataset.act) {
+      case 'run':
+        toggleOllama(false);
+        void spawn(button.dataset.agent ?? 'claude', undefined, { model: `ollama:${name}` });
+        break;
+      case 'favorite':
+        void ollamaDo(hydra.ollamaFavorite(name, !model.favorite));
+        break;
+      case 'config':
+        if (!shownConfig.delete(name)) shownConfig.add(name);
+        renderOllamaModels();
+        break;
+      case 'unload':
+        void ollamaDo(hydra.ollamaUnload(name), `${name} left memory`);
+        break;
+      case 'rename':
+        renaming = name;
+        renderOllamaModels();
+        break;
+      case 'delete':
+        if (!(deleteArmed?.name === name && performance.now() - deleteArmed.at < 3000)) {
+          deleteArmed = { name, at: performance.now() };
+          toast(`Press Delete again to remove ${name} (${diskSize(model.size)}) from disk`);
+          break;
+        }
+        deleteArmed = undefined;
+        void ollamaDo(hydra.ollamaDelete(name), `${name} deleted`);
+        break;
+      default:
+    }
+  });
+  // Enter renames; Esc is handled with the other panels' in bindKeys.
+  ui.ollamaModels.addEventListener('keydown', (event) => {
+    const input = event.target;
+    if (event.key !== 'Enter' || !(input instanceof HTMLInputElement) || !renaming) return;
+    event.preventDefault();
+    const from = renaming;
+    const to = input.value.trim();
+    renaming = undefined;
+    if (to && to !== from) void ollamaDo(hydra.ollamaRename(from, to), `Renamed to ${to}`);
+    else renderOllamaModels();
+  });
+  document.addEventListener('mousedown', (event) => {
+    const target = /** @type {HTMLElement} */ (event.target);
+    if (!ui.ollamaPanel.hidden && !target.closest('#ollama-panel, #ollama-btn')) toggleOllama(false);
+  });
+}
+
 /** Price per million tokens, the way OpenRouter lists it. */
 const price = (/** @type {number} */ usd) => (usd === 0 ? 'free' : `$${usd < 0.1 ? usd.toFixed(3) : usd.toFixed(2)}`);
 
@@ -616,16 +979,20 @@ async function openModelPicker() {
     if (app.models.length === 0) toast('Could not load the model list; type a model id instead');
   }
   const current = app.state.hermesModel;
+  // Local Ollama models first: they cost nothing and need no key.
+  const local = (app.agents.find((a) => a.id === 'hermes')?.models ?? []).map((m) => ({
+    group: m.id === current ? 'Current' : 'Local', label: m.id, hint: 'Ollama, on this computer', run: () => void setHermesModel(m.id),
+  }));
   palette.open('', {
     placeholder: `Hermes model (now ${current}): search OpenRouter or type any model id…`,
-    source: () => [...app.models]
+    source: () => [...local, ...[...app.models]
       .sort((a, b) => Number(b.id === current) - Number(a.id === current))
       .map((m) => ({
         group: m.id === current ? 'Current' : 'OpenRouter',
         label: m.id,
-        hint: `${compact(m.context)} ctx · ${price(m.prompt)} in / ${price(m.completion)} out`,
+        hint: `${compact(m.context)} context · ${price(m.prompt)} in / ${price(m.completion)} out per million tokens`,
         run: () => void setHermesModel(m.id),
-      })),
+      }))],
     custom: (query) => (/^[\w.:/~@-]+\/[\w.:/~@-]+$/.test(query) && !app.models.some((m) => m.id === query)
       ? { group: 'Custom', label: query, hint: 'use this model id', run: () => void setHermesModel(query) }
       : undefined),
@@ -694,9 +1061,13 @@ let saveTimer;
 let lastSaved = '';
 
 function scheduleSave() {
-  if (!app.ready) return;
-  window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => void saveWorkspace(), 400);
+  // Not restarted while one is pending: agents retitle their terminals many
+  // times a second, and a timer reset each time would never fire.
+  if (!app.ready || saveTimer !== undefined) return;
+  saveTimer = window.setTimeout(() => {
+    saveTimer = undefined;
+    void saveWorkspace();
+  }, 400);
 }
 
 /** @param {boolean} [poll]  The 15 s timer: also writes while a session id is still pending. */
@@ -737,7 +1108,7 @@ function renderRestore() {
   const when = new Date(ws.savedAt).toLocaleString();
   ui.restore.classList.toggle('is-unclean', app.restoreUnclean);
   ui.restoreMsg.textContent = app.restoreUnclean
-    ? `Eisa Bots did not shut down normally (crash or power cut). ${n} terminal${plural} were open at ${when} (${mix}). Restoring reopens each in its folder and resumes its conversation.`
+    ? `Eisa Bots did not shut down normally (crash or power cut). ${n} terminal${plural} ${n === 1 ? 'was' : 'were'} open at ${when} (${mix}). Restoring reopens each in its folder and resumes its conversation.`
     : `Last session, ${when}: ${n} terminal${plural} (${mix}). Restoring reopens each in its folder and resumes its conversation.`;
   ui.restoreBtn.textContent = `Restore ${n} terminal${plural}`;
 }
@@ -1070,6 +1441,9 @@ function bindKeys() {
       run = shift
         ? () => { nudge(app.root, focused, side, 0.04); app.custom = true; layoutNow(); }
         : () => focusPane(neighbour(app.rects, focused, side));
+    } else if (key === 'Escape' && !ui.ollamaPanel.hidden) {
+      // Esc first gives up a rename in progress, then closes the panel.
+      run = renaming ? () => { renaming = undefined; renderOllamaModels(); } : () => toggleOllama(false);
     } else if (key === 'Escape' && !ui.hermesPanel.hidden) {
       run = () => toggleHermes(false);
     } else if (key === 'Escape' && !ui.powerPanel.hidden) {
@@ -1145,12 +1519,18 @@ async function toggleHeadroom() {
   const headroom = app.tools.find((t) => t.id === 'headroom');
   const turnOn = !(headroom?.on || headroom?.pending);
   ui.powerList.querySelector('[data-act="headroom"]')?.classList.add('is-pending');
-  app.tools = await hydra.setHeadroom(turnOn);
+  try {
+    app.tools = await hydra.setHeadroom(turnOn);
+  } catch (error) {
+    // Without this the switch stayed "pending" for good.
+    renderTools();
+    return toast(errorText(error));
+  }
   renderTools();
   void refreshSavings();
   toast(turnOn
-    ? app.tools.find((t) => t.id === 'headroom')?.on ? 'Headroom on: new Claude terminals route through it' : 'Headroom did not start'
-    : 'Headroom off');
+    ? app.tools.find((t) => t.id === 'headroom')?.on ? 'Headroom on: new Codex terminals route through it' : 'Headroom did not start. Turn it off and on again; if it fails again, see data/logs/eisa-bots.log in the Eisa Bots folder'
+    : 'Headroom off. Codex terminals marked hdrm need a restart');
 }
 
 /** The agent's logo when it has one, otherwise its glyph letter. @param {AgentInfo} a */
@@ -1164,7 +1544,7 @@ function renderSpawners() {
   const available = app.agents.filter((a) => a.available);
   ui.spawners.innerHTML = available.map((a) => `
     <button class="chip" draggable="true" data-agent="${a.id}"
-      title="New ${escapeHtml(a.label)}${a.model ? ` · ${escapeHtml(a.model)}` : ''} — click to add, or drag onto a pane edge to place it">
+      title="New ${escapeHtml(a.label)}${a.model ? ` · ${escapeHtml(a.model)}` : ''} — click to add, or drag onto a terminal's edge to place it">
       ${glyphHtml(a)}${escapeHtml(a.label.split(' ')[0])}
     </button>`).join('');
   ui.emptyAgents.innerHTML = available.map((a) => `
@@ -1199,7 +1579,7 @@ const PRESET_ICONS = {
 function renderPresets() {
   ui.presets.innerHTML = PRESETS.map((p) => `
     <button class="icon-btn preset ${p === app.preset && !app.custom ? 'is-active' : ''}" data-preset="${p}"
-      title="${p[0].toUpperCase() + p.slice(1)} layout (Ctrl+Shift+G cycles)">
+      title="${p[0].toUpperCase() + p.slice(1)} layout: arranges all terminals (Ctrl+Shift+G for the next layout)">
       <svg viewBox="0 0 16 16">${PRESET_ICONS[p]}</svg>
     </button>`).join('');
   ui.presets.onclick = (event) => {
@@ -1209,6 +1589,8 @@ function renderPresets() {
 }
 
 const SEGMENT_LABELS = /** @type {Record<string, string>} */ ({ rtk: 'RTK', caveman: 'CAVE', headroom: 'HDRM' });
+/** What each token saver does, for the tooltip of the short labels above. */
+const TOOL_PURPOSE = /** @type {Record<string, string>} */ ({ rtk: 'shortens command output', caveman: 'short replies', headroom: 'shortens what Codex sends' });
 /** @type {number | undefined} */
 let pendingTimer;
 
@@ -1232,7 +1614,7 @@ function renderTools() {
   ui.powerSegs.innerHTML = app.tools.map((t) =>
     `<span class="seg ${t.on ? 'is-on' : t.pending ? 'is-pending' : ''}">${SEGMENT_LABELS[t.id] ?? escapeHtml(t.name)}</span>`).join('');
   ui.power.title = app.tools.map((t) =>
-    `${t.on ? '●' : '○'} ${t.name}: ${t.on ? 'active' : t.pending ? 'starting' : 'off'}`).join('\n') + '\nClick for details';
+    `${t.on ? '●' : '○'} ${t.name}${TOOL_PURPOSE[t.id] ? ` (${TOOL_PURPOSE[t.id]})` : ''}: ${t.on ? 'active' : t.pending ? 'starting' : 'off'}`).join('\n') + '\nClick for details';
   // A starting proxy settles within seconds; re-check soon rather than in 30 s.
   window.clearTimeout(pendingTimer);
   if (pending) pendingTimer = window.setTimeout(refreshTools, 2000);
@@ -1248,7 +1630,7 @@ function renderPowerList() {
     const state = t.on ? 'Active' : t.pending ? 'Starting…' : t.version ? 'Off' : 'Not installed';
     const toggle = t.id === 'headroom' && t.version
       ? `<button class="switch ${t.on ? 'is-on' : ''}" data-act="headroom" role="switch" aria-checked="${t.on || Boolean(t.pending)}"
-           title="Turn Headroom ${t.on || t.pending ? 'off' : 'on'}"><i></i></button>`
+           title="${t.on || t.pending ? 'Turn Headroom off. Codex terminals marked hdrm then need a restart.' : 'Turn Headroom on for new Codex terminals'}"><i></i></button>`
       : '';
     let numbers = '';
     if (s && s.saved === null) numbers = '<div class="pw-saved is-muted">savings not measured</div>';
@@ -1269,7 +1651,7 @@ function renderPowerList() {
 
 function renderFolder() {
   const parts = app.state.folder.split(/[\\/]/).filter(Boolean);
-  ui.folderName.textContent = parts.slice(-2).join('\\') || app.state.folder;
+  ui.folderName.textContent = parts.slice(-2).join(app.state.folder.includes('\\') ? '\\' : '/') || app.state.folder;
   ui.folder.title = `${app.state.folder}\nClick to change · right-click for recent folders`;
 }
 
@@ -1291,7 +1673,7 @@ function renderMinimap() {
     const r = panes.get(id);
     const pane = app.panes.get(id);
     if (!r || !pane) return '';
-    return `<span data-id="${id}" data-status="${pane.status}" class="${id === app.focused ? 'is-focused' : ''}"
+    return `<span data-id="${id}" data-status="${pane.status}" title="${i + 1} · ${escapeHtml(pane.displayTitle)} · ${STATUS_NAMES[pane.status] ?? pane.status}" class="${id === app.focused ? 'is-focused' : ''}"
       style="left:${r.x}px;top:${r.y}px;width:${r.w}px;height:${r.h}px">${i + 1}</span>`;
   }).join('');
 }
@@ -1423,7 +1805,7 @@ function togglePower(open = ui.powerPanel.hidden === true) {
 async function refreshSavings() {
   app.savings = await hydra.savings();
   const total = app.savings.reduce((sum, r) => sum + (r.saved ?? 0), 0);
-  ui.powerTotal.textContent = `${compact(total)} saved`;
+  ui.powerTotal.textContent = `${compact(total)} tokens saved`;
   renderPowerList();
 }
 
@@ -1484,6 +1866,10 @@ function paletteCommands() {
   const commands = [];
   for (const agent of app.agents.filter((a) => a.available)) {
     commands.push({ group: 'New', label: agent.label, hint: agent.model, run: () => void spawn(agent.id) });
+    if (agent.id === 'claude') {
+      commands.push({ group: 'New', label: 'Claude Code with Remote Control', hint: 'drive this terminal from your phone or claude.ai; in an open Claude terminal type /remote-control',
+        run: () => void spawn('claude', undefined, { mode: 'remote' }) });
+    }
   }
   leaves(app.root).forEach((id, i) => {
     const pane = app.panes.get(id);
@@ -1497,13 +1883,14 @@ function paletteCommands() {
     commands.push({ group: 'Session', label: 'Restore last session', hint: `${n} terminal${n === 1 ? '' : 's'}`, run: () => void restoreWorkspace() });
   }
   commands.push(
-    { group: 'Pane', label: 'Rename focused terminal', hint: 'Ctrl+Shift+R', run: () => focusedPane()?.rename() },
-    { group: 'Pane', label: 'Toggle zoom', hint: 'Ctrl+Shift+Enter', run: () => toggleZoom(app.focused) },
-    { group: 'Pane', label: 'Close focused terminal', hint: 'Ctrl+Shift+W', run: () => { const p = focusedPane(); if (p) requestClose(p); } },
-    { group: 'Pane', label: app.broadcast ? 'Stop broadcast' : 'Broadcast typing to all terminals', hint: 'Ctrl+Shift+B', run: toggleBroadcast },
-    { group: 'Tools', label: 'Toggle Headroom proxy', hint: app.tools.find((t) => t.id === 'headroom')?.on ? 'on' : 'off',
+    { group: 'Terminal', label: 'Rename focused terminal', hint: 'Ctrl+Shift+R', run: () => focusedPane()?.rename() },
+    { group: 'Terminal', label: 'Zoom focused terminal (or restore)', hint: 'Ctrl+Shift+Enter', run: () => toggleZoom(app.focused) },
+    { group: 'Terminal', label: 'Close focused terminal', hint: 'Ctrl+Shift+W', run: () => { const p = focusedPane(); if (p) requestClose(p); } },
+    { group: 'Terminal', label: app.broadcast ? 'Stop broadcast' : 'Broadcast typing to all terminals', hint: 'Ctrl+Shift+B', run: toggleBroadcast },
+    { group: 'Tools', label: app.tools.find((t) => t.id === 'headroom')?.on ? 'Turn Headroom off' : 'Turn Headroom on', hint: 'shortens what Codex sends to its model',
       run: () => void toggleHeadroom() },
     { group: 'Skills', label: 'Browse skills', hint: 'Ctrl+Shift+S', run: () => toggleDrawer(true) },
+    { group: 'Ollama', label: 'Local models: download, organize, run', hint: `${app.ollama?.models.length ?? 0} installed`, run: () => toggleOllama(true) },
     { group: 'Hermes', label: 'Change Hermes model…', hint: app.state.hermesModel, run: () => void openModelPicker() },
     { group: 'Hermes', label: 'OpenRouter API key…', hint: !app.hermes.key.set ? 'not set' : keyUsable() ? 'saved' : 'rejected',
       run: () => { toggleHermes(true); ui.hermesKey.focus(); } },
@@ -1513,18 +1900,18 @@ function paletteCommands() {
     { group: 'Hermes', label: 'Run messaging gateway (serves every bot)', run: () => void spawnHermes('gateway') },
     { group: 'Hermes', label: 'Hermes setup wizard', run: () => void spawnHermes('setup') },
     { group: 'Hermes', label: 'Hermes doctor', run: () => void spawnHermes('doctor') },
-    { group: 'App', label: 'Build portable package…', hint: 'zip with every dependency, for other PCs', run: () => void buildPortable() },
+    { group: 'App', label: 'Build portable package…', hint: 'a copy of Eisa Bots for another computer; includes your logins, keep it private', run: () => void buildPortable() },
     { group: 'Tools', label: 'Token savers: status and savings', run: () => togglePower(true) },
     { group: 'Folder', label: 'Choose working folder…', run: () => ui.folder.click() },
     app.state.renderer === 'gpu'
-      ? { group: 'Render', label: 'Switch to lean mode (no GPU process, ~100 MB less RAM)', run: () => void setRenderer('lean') }
-      : { group: 'Render', label: 'Switch to GPU mode (WebGL terminals, ~100 MB more RAM)', run: () => void setRenderer('gpu') },
+      ? { group: 'Render', label: 'Switch to lean mode (about 100 MB less memory; applies after a restart)', run: () => void setRenderer('lean') }
+      : { group: 'Render', label: 'Switch to GPU mode (smoother terminals, about 100 MB more memory; applies after a restart)', run: () => void setRenderer('gpu') },
   );
   for (const folder of app.state.recent) {
     commands.push({ group: 'Folder', label: folder, run: async () => { app.state = await hydra.setFolder(folder); renderFolder(); } });
   }
   for (const agent of app.agents.filter((a) => a.available && a.id !== app.state.defaultAgent)) {
-    commands.push({ group: 'Default', label: `Make ${agent.label} the Ctrl+Shift+T agent`,
+    commands.push({ group: 'Default', label: `Make ${agent.label} the default for new terminals (Ctrl+Shift+T)`,
       run: async () => { app.state = await hydra.setDefaultAgent(agent.id); toast(`Ctrl+Shift+T now opens ${agent.label}`); } });
   }
   for (const bot of app.hermes.bots) {
@@ -1540,4 +1927,36 @@ function paletteCommands() {
   return commands;
 }
 
-void start();
+/** What each terminal status means, for tooltips. */
+const STATUS_NAMES = /** @type {Record<string, string>} */ ({ starting: 'starting', busy: 'working', idle: 'idle', attention: 'has new output', exited: 'stopped' });
+
+/**
+ * macOS: the shortcuts are the same keys, which a Mac keyboard calls Control
+ * and Option. Rewrites the key names wherever they are shown (key caps,
+ * tooltips, palette hints), now and for everything added later.
+ */
+function macKeyNames() {
+  if (!/Mac/i.test(navigator.platform)) return;
+  const rename = (/** @type {string} */ text) => text.replace(/\bCtrl\b/g, 'Control').replace(/\bAlt\b/g, 'Option');
+  /** @param {Element} element */
+  const fix = (element) => {
+    for (const el of [element, ...element.querySelectorAll('[title], kbd, .pal-hint, .pal-label, #foot-broadcast')]) {
+      const title = el.getAttribute('title');
+      if (title && rename(title) !== title) el.setAttribute('title', rename(title));
+      if (el.matches('kbd, .pal-hint, .pal-label, #foot-broadcast') && el.textContent && rename(el.textContent) !== el.textContent) el.textContent = rename(el.textContent);
+    }
+  };
+  fix(document.body);
+  new MutationObserver((changes) => {
+    for (const change of changes) {
+      if (change.type === 'attributes') fix(/** @type {Element} */ (change.target));
+      for (const node of change.addedNodes) if (node instanceof Element) fix(node);
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['title'] });
+}
+macKeyNames();
+
+start().catch((error) => {
+  // Without this a failed start is an empty window with no explanation.
+  toast(`Eisa Bots could not start: ${errorText(error)}. Details: data/logs/eisa-bots.log in the Eisa Bots folder`);
+});

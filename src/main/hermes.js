@@ -12,11 +12,13 @@
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
   DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, IS_WIN, SECRETS_FILE,
 } from './paths.js';
 import { atomicWrite } from './settings.js';
+import { OLLAMA_PREFIX } from './ollama.js';
 
 const run = promisify(execFile);
 
@@ -24,6 +26,8 @@ const run = promisify(execFile);
 export const BOT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 /** The exact session title that makes a chat a Bot's canonical Bot Chat. */
 const BOT_CHAT = 'Bot Chat';
+/** Hermes provider entry (config.yaml) that points at Eisa's own Ollama server. */
+const OLLAMA_PROVIDER = 'eisa-ollama';
 const MODELS_CACHE = path.join(DATA_DIR, 'eisa-bots-models.json');
 
 /**
@@ -77,19 +81,24 @@ export function hermesInstalled() {
 
 /**
  * @param {string} mode       Key of HERMES_MODES.
- * @param {{ profile?: string, model: string, perm: string, resume?: string }} options  resume: chat session id to reopen.
+ * @param {{ profile?: string, model: string, perm: string, resume?: string, reasoning?: string }} options  resume: chat session id to reopen.
+ *   reasoning: thinking level for a chat on a local model (none, low, medium, high).
  * @returns {string[]}
  */
-export function hermesArgs(mode, { profile, model, perm, resume }) {
+export function hermesArgs(mode, { profile, model, perm, resume, reasoning }) {
   if (profile && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
   const base = profile && profile !== 'default' ? ['-p', profile] : [];
   // Bypass mirrors full Hydra: no approval prompts and no hook prompts, either
   // of which would stall an agent nobody is watching.
   const bypass = perm.startsWith('Bypass') ? ['--yolo', '--accept-hooks'] : [];
   switch (mode) {
-    case 'chat':
+    case 'chat': {
+      // A local model ("ollama:<name>") runs on Eisa's Ollama server.
+      const local = model.startsWith(OLLAMA_PREFIX);
       // After a crash the chat reopens its own session (see workspace.js).
-      return [...base, '--tui', '--provider', 'openrouter', '--model', model, ...bypass, ...(resume ? ['--resume', resume] : [])];
+      return [...base, '--tui', '--provider', local ? OLLAMA_PROVIDER : 'openrouter', '--model', local ? model.slice(OLLAMA_PREFIX.length) : model,
+        ...(reasoning ? ['--reasoning', reasoning] : []), ...bypass, ...(resume ? ['--resume', resume] : [])];
+    }
     case 'bot':
       // No --model: a Bot runs on its own profile's model pin.
       return [...base, '--tui', ...bypass, 'chat', '-c', BOT_CHAT, '--create-if-missing'];
@@ -123,7 +132,7 @@ let launchPrefix;
 async function runtimeCommand(env) {
   if (launchPrefix) return launchPrefix;
   const python = storePython();
-  if (!python) throw new Error('Hermes Agent is not installed (runtime\\hermes-agent-tools has no Python).');
+  if (!python) throw new Error('Hermes Agent is missing from this copy of Eisa Bots (runtime/hermes-agent-tools has no Python).');
   const { stdout } = await run(python, ['-I', '-X', 'utf8', path.join(HERMES_DIR, 'hermes_cli', '_launchers.py'), '--print-runtime-command'], {
     cwd: HERMES_DIR, env, windowsHide: true, timeout: 60_000,
   });
@@ -191,8 +200,125 @@ async function hermes(args, shared) {
  */
 export async function applyHermesModel(model, env) {
   mkdirSync(HERMES_HOME, { recursive: true });
-  await hermes(['config', 'set', 'model.provider', 'openrouter'], env);
-  await hermes(['config', 'set', 'model.default', model], env);
+  const local = model.startsWith(OLLAMA_PREFIX);
+  await hermes(['config', 'set', 'model.provider', local ? OLLAMA_PROVIDER : 'openrouter'], env);
+  await hermes(['config', 'set', 'model.default', local ? model.slice(OLLAMA_PREFIX.length) : model], env);
+}
+
+/** @param {string} [profile] */
+function readConfig(profile) {
+  const home = profile && profile !== 'default' ? path.join(HERMES_HOME, 'profiles', profile) : HERMES_HOME;
+  try {
+    return readFileSync(path.join(home, 'config.yaml'), 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Makes sure a profile's config names Eisa's Ollama server as the provider
+ * "eisa-ollama". Each bot has its own config, and the server's port can
+ * differ from one run to the next, so this is checked before every
+ * local-model start; Hermes' own `config set` (seconds) only runs when
+ * something differs.
+ * @param {string} url  The server, e.g. http://127.0.0.1:11534
+ * @param {string | undefined} profile
+ * @param {Record<string, string>} env
+ */
+export async function ensureOllamaProvider(url, profile, env) {
+  const named = profile !== undefined && profile !== 'default';
+  if (named && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
+  const api = `${url}/v1`;
+  const block = /^  eisa-ollama:\r?\n((?:    .*\r?\n?)+)/m.exec(readConfig(profile))?.[1] ?? '';
+  if (/^    api:\s*['"]?([^'"\s]+)/m.exec(block)?.[1] === api && /^    api_key:/m.test(block)) return;
+  const base = named ? ['-p', profile] : [];
+  await hermes([...base, 'config', 'set', `providers.${OLLAMA_PROVIDER}.name`, 'Ollama'], env);
+  await hermes([...base, 'config', 'set', `providers.${OLLAMA_PROVIDER}.api`, api], env);
+  // Ollama checks no key; Hermes wants one set for a provider of this kind.
+  await hermes([...base, 'config', 'set', `providers.${OLLAMA_PROVIDER}.api_key`, 'ollama'], env);
+}
+
+// ---------------------------------------------------------------- RTK and Caveman
+
+/** Eisa's own Hermes plugin (hermes-plugin/): RTK and Caveman for cloud models only. */
+export const TOOLS_PLUGIN = 'eisa-tools';
+const PLUGIN_SOURCE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'hermes-plugin');
+
+/**
+ * Makes RTK and Caveman reach Hermes through Eisa's plugin alone, in every
+ * Hermes home (the primary one and each bot's). The plugin decides per session
+ * and leaves both out when the model is a local one; what it replaces applies
+ * to a whole home whatever the model: RTK's own `rtk-rewrite` plugin and the
+ * Caveman section of SOUL.md. Runs before every Hermes start, so a home made
+ * since (a new bot is cloned from the primary) or changed by a tool is put right.
+ * @returns {boolean} Whether anything changed: a gateway already running still has the old plugins loaded.
+ */
+export function ensureHermesTools() {
+  let changed = false;
+  /** @param {string} file @param {string} text */
+  const write = (file, text) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    changed = true;
+  };
+  const profiles = path.join(HERMES_HOME, 'profiles');
+  const homes = [HERMES_HOME, ...(existsSync(profiles) ? readdirSync(profiles).map((name) => path.join(profiles, name)) : [])];
+  for (const home of homes) {
+    const configFile = path.join(home, 'config.yaml');
+    if (!existsSync(configFile)) continue; // not a Hermes home (yet)
+    for (const name of readdirSync(PLUGIN_SOURCE)) {
+      const source = readFileSync(path.join(PLUGIN_SOURCE, name), 'utf8');
+      const installed = path.join(home, 'plugins', TOOLS_PLUGIN, name);
+      if (readText(installed) !== source) write(installed, source);
+    }
+    const config = readFileSync(configFile, 'utf8');
+    const enabled = withToolsPlugin(config);
+    if (enabled !== config) write(configFile, enabled);
+    const soulFile = path.join(home, 'SOUL.md');
+    const soul = readText(soulFile);
+    const plain = soul.replace(/(?:\r?\n)*<!-- eisa-bots-caveman[\s\S]*?<!-- \/eisa-bots-caveman -->[ \t]*/g, '');
+    if (plain !== soul) write(soulFile, plain);
+  }
+  return changed;
+}
+
+/**
+ * A Hermes config.yaml with `eisa-tools` in `plugins.enabled` and RTK's own
+ * `rtk-rewrite` out of it (both rewriting a command would run RTK twice, and
+ * RTK's does not skip local models).
+ * @param {string} config
+ */
+export function withToolsPlugin(config) {
+  const eol = config.includes('\r\n') ? '\r\n' : '\n';
+  const item = `    - ${TOOLS_PLUGIN}${eol}`;
+  let next = config.replace(/^[ \t]+- rtk-rewrite[ \t]*\r?\n?/m, '');
+  if (new RegExp(`^[ \\t]+- ${TOOLS_PLUGIN}[ \\t]*$`, 'm').test(next)) return next;
+  if (/^plugins:[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?  enabled:[ \t]*(?:\[\])?[ \t]*\r?\n/m.test(next)) {
+    // The list, block style or still empty ("enabled: []").
+    return next.replace(/^(plugins:[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?  enabled:)[ \t]*(?:\[\])?[ \t]*\r?\n/m, `$1${eol}${item}`);
+  }
+  if (/^plugins:[ \t]*\r?\n/m.test(next)) return next.replace(/^plugins:[ \t]*\r?\n/m, `plugins:${eol}  enabled:${eol}${item}`);
+  if (next && !/\n$/.test(next)) next += eol;
+  return `${next}plugins:${eol}  enabled:${eol}${item}`;
+}
+
+/** @param {string} file */
+function readText(file) {
+  try {
+    return readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Bots ("default" is the primary one) whose own model is a local one: their
+ * Bot Chat and the gateway need Eisa's Ollama server running.
+ * @returns {string[]}
+ */
+export function ollamaProfiles() {
+  return listBots().map((bot) => bot.name)
+    .filter((name) => /^model:\r?\n(?:  .*\r?\n)*?  provider:\s*['"]?eisa-ollama/m.test(readConfig(name)));
 }
 
 /**
@@ -289,7 +415,7 @@ async function verifyKey(key) {
   if (keyVerdicts.has(key)) return keyVerdicts.get(key) ?? null;
   try {
     const response = await fetch('https://openrouter.ai/api/v1/key', {
-      headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000),
+      headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(4000), // the window waits for this at startup
     });
     if (response.ok || response.status === 401 || response.status === 403) keyVerdicts.set(key, response.ok);
     return keyVerdicts.get(key) ?? null;
@@ -380,7 +506,8 @@ export async function createBot(name, title, description, env) {
   }
   if (listBots().some((bot) => bot.name === name)) throw new Error(`A bot named ${name} already exists.`);
   const args = ['profile', 'create', name, '--clone'];
-  if (description.trim()) args.push('--description', description.trim().slice(0, 300));
+  // One argument: a description that starts with "-" must not be read as an option.
+  if (description.trim()) args.push(`--description=${description.trim().slice(0, 300)}`);
   await hermes(args, env);
   markBot(path.join(HERMES_HOME, 'profiles', name, 'profile.yaml'), title.trim() || name);
   syncBotKeys();

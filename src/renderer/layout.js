@@ -224,7 +224,10 @@ export function dragGutter(gutter, deltaPx) {
   const { split: node, index, span } = gutter;
   if (span <= 0) return;
   const pair = node.sizes[index] + node.sizes[index + 1];
-  const next = clamp(node.sizes[index] + deltaPx / span, MIN_FRACTION, pair - MIN_FRACTION);
+  // Repeated splits can leave a pair smaller than two minimums; without
+  // this the bounds invert and a size goes negative.
+  const min = Math.min(MIN_FRACTION, pair / 2);
+  const next = clamp(node.sizes[index] + deltaPx / span, min, pair - min);
   node.sizes[index] = next;
   node.sizes[index + 1] = pair - next;
 }
@@ -265,7 +268,8 @@ export function nudge(root, id, side, fraction) {
   const pair = node.sizes[index] + node.sizes[index + 1];
   // Growing towards the start moves the gutter back; towards the end, forward.
   const delta = towardsStart ? -fraction : fraction;
-  node.sizes[index] = clamp(node.sizes[index] + delta, MIN_FRACTION, pair - MIN_FRACTION);
+  const min = Math.min(MIN_FRACTION, pair / 2);
+  node.sizes[index] = clamp(node.sizes[index] + delta, min, pair - min);
   node.sizes[index + 1] = pair - node.sizes[index];
 }
 

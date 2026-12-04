@@ -10,16 +10,22 @@
 // pane, or by hand:
 //   node src/main/portable.mjs <destination-folder>
 //
-// What goes in: the app, runtime/ (Claude, Codex, Hermes, Python, Git,
+// What goes in: the app, runtime/ (Claude, Codex, Hermes, Ollama, Python, Git,
 // ffmpeg, Node, design and video tools) and the data/ config the tools need
-// (skills, plugins, venvs, Hermes install, settings). What stays out: chat
-// history, caches, logs, browser profiles and unrelated full-Hydra data.
+// (skills, plugins, venvs, Hermes install, settings, downloaded local models).
+// What stays out: chat history, caches, logs, browser profiles and unrelated
+// full-Hydra data.
+//
+// Windows links (pnpm's package links in runtime\hermes-agent, uv's Python
+// junctions, the Hugging Face cache's snapshot links) cannot travel in a zip:
+// they are listed in data/eisa-bots-links.json and relocate.js makes them
+// again on the package's first start.
 //
 // Logins (Claude, Codex, Hermes, the OpenRouter key) are copied as plain
 // files, so treat the zip like the accounts themselves.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, HYDRA_ROOT, IS_MAC, IS_WIN, RUNTIME_DIR, SECRETS_FILE } from './paths.js';
 
@@ -90,6 +96,73 @@ const copyIfThere = (from, to) => {
   copyFileSync(from, to);
 };
 
+/**
+ * Copies the files whose name matches, at any depth, into folders the package already has.
+ * @param {string} from @param {string} to @param {RegExp} name
+ */
+function copyNamed(from, to, name) {
+  if (!existsSync(to)) return;
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (entry.isDirectory()) copyNamed(path.join(from, entry.name), path.join(to, entry.name), name);
+    else if (entry.isFile() && name.test(entry.name)) copyFileSync(path.join(from, entry.name), path.join(to, entry.name));
+  }
+}
+
+/**
+ * Every link (symlink or junction) of this install whose folder went into the
+ * package: robocopy /XJ left them out, and a zip could not hold them anyway.
+ * @param {string} rel  A folder, relative to the root, present in the package.
+ * @returns {{ link: string, target: string, dir: boolean, rooted: boolean }[]}
+ *   `rooted`: the target was absolute (a junction) and is given from the root;
+ *   otherwise it is the link's own relative target.
+ */
+function linksIn(rel) {
+  /** @type {{ link: string, target: string, dir: boolean, rooted: boolean }[]} */
+  const found = [];
+  if (!existsSync(toStage(rel))) return found;
+  for (const entry of readdirSync(fromRoot(rel), { withFileTypes: true })) {
+    const at = path.join(rel, entry.name);
+    if (entry.isSymbolicLink()) {
+      try {
+        const target = readlinkSync(fromRoot(at));
+        const dir = statSync(fromRoot(at)).isDirectory(); // throws on a dangling link: not listed
+        if (!path.isAbsolute(target)) {
+          found.push({ link: at, target, dir, rooted: false });
+          continue;
+        }
+        const inside = path.relative(HYDRA_ROOT, target);
+        if (inside && !inside.startsWith('..') && !path.isAbsolute(inside)) found.push({ link: at, target: inside, dir, rooted: true });
+      } catch {
+        // Unreadable or dangling: nothing to make again.
+      }
+    } else if (entry.isDirectory()) {
+      found.push(...linksIn(at));
+    }
+  }
+  return found;
+}
+
+/**
+ * Removes from the package what Windows cannot zip: a name holding a character of
+ * the private-use block. That is how a Unix-style shell (Git Bash) stores " : * ? < > |,
+ * so such a file comes from a mistyped path, and tar.exe crashes on it.
+ * @param {string} dir  A folder of the package. @returns {string[]} What was removed.
+ */
+function dropUnzippable(dir) {
+  /** @type {string[]} */
+  const dropped = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const at = path.join(dir, entry.name);
+    if (/[\uE000-\uF8FF]/.test(entry.name)) {
+      rmSync(at, { recursive: true, force: true });
+      dropped.push(at);
+    } else if (entry.isDirectory()) {
+      dropped.push(...dropUnzippable(at));
+    }
+  }
+  return dropped;
+}
+
 if (existsSync(stage)) {
   console.error(`${stage} already exists; delete it or pick another folder.`);
   process.exit(2);
@@ -97,6 +170,9 @@ if (existsSync(stage)) {
 mkdirSync(stage, { recursive: true });
 
 step('App');
+if (!existsSync(fromRoot(IS_WIN ? 'Eisa-Bots' : 'Eisa-Bots-mac'))) {
+  throw new Error(`The app folder ${fromRoot(IS_WIN ? 'Eisa-Bots' : 'Eisa-Bots-mac')} was not found${IS_WIN ? '' : ': build it first with "npm run package:mac"'}. Nothing was packaged.`);
+}
 if (IS_WIN) {
   copyDir(fromRoot('Eisa-Bots'), toStage('Eisa-Bots'), [], ['*.log']);
   // Not "Eisa Bots.lnk": it points into this install until the package has started once.
@@ -105,7 +181,7 @@ if (IS_WIN) {
   copyDir(fromRoot('Eisa-Bots-mac'), toStage('Eisa-Bots-mac'), [], ['*.log', '.DS_Store']);
 }
 
-step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, design and video tools');
+step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, Ollama, design and video tools');
 // Left out: the other OS's Claude/Codex binaries, old agent backups and agents
 // Eisa never starts, and the video editor's build-only parts (the compiler
 // toolchain: whisper-cli is a static binary; source checkouts nothing runs).
@@ -115,7 +191,7 @@ const RUNTIME_SKIP = /** @type {Record<string, { dirs?: string[], files?: string
     : { dirs: ['crush'], files: ['*.exe'], anywhere: ['claude-backup-*', 'x86_64-pc-windows-msvc'] },
   'video-editor': { dirs: ['toolchain', 'ffmpeg-src', 'remotion-src', 'hyperframes-src'] },
 });
-for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'design-tools', 'video-editor', 'tools', 'skills']) {
+for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'ollama', 'design-tools', 'video-editor', 'tools', 'skills']) {
   const skip = RUNTIME_SKIP[dir] ?? {};
   copyDir(path.join(RUNTIME_DIR, dir), toStage(path.join('runtime', dir)), skip.dirs, ['.DS_Store', ...(skip.files ?? [])], skip.anywhere);
 }
@@ -132,6 +208,11 @@ copyDir(D('.codex'), toStage('data/.codex'), ['sessions', 'archived_sessions', '
 copyDir(D('eisa-hermes'), toStage('data/eisa-hermes'), ['.deleted'],
   ['gateway_state.json', 'gateway.pid', 'gateway.lock', '*.log', 'state.db', 'state.db-*', '.hermes_history', 'projects.db', '*.lock'],
   ['logs', 'cache', 'audio_cache', 'image_cache', 'sessions', 'pending_messages', 'tui-pending-inputs', 'telemetry', 'backups', 'appdata']);
+// "*.lock" above is for empty lock markers, but it also drops the uv.lock files
+// that Hermes' installs record their packages in: those go in.
+copyNamed(D('eisa-hermes/installs'), toStage('data/eisa-hermes/installs'), /uv\.lock$/);
+// Downloaded local models (large). Not the half-finished parts of a stopped download.
+copyDir(D('ollama'), toStage('data/ollama'), [], ['*-partial*']);
 for (const dir of ['.agents', '.config', '.local', '.headroom', '.hyperframes', '.impeccable', 'bin', 'venvs', 'claude-seo',
   path.join('uv', 'tools'), path.join('uv', 'python'), path.join('uv', 'bin'),
   'hf-cache', path.join('.cache', 'whisper')]) {
@@ -144,6 +225,11 @@ for (const file of ['settings.txt', 'eisa-bots.json', 'eisa-bots-models.json', '
 copyIfThere(SECRETS_FILE, toStage(path.relative(HYDRA_ROOT, SECRETS_FILE)));
 // The package must know where it came from, so relocate.js rewrites paths on its first start.
 writeFileSync(toStage('data/eisa-bots-root.txt'), `${HYDRA_ROOT}\n`);
+if (IS_WIN) {
+  const links = [...linksIn('runtime'), ...linksIn('data')];
+  writeFileSync(toStage('data/eisa-bots-links.json'), JSON.stringify(links));
+  console.log(`  ${links.length} links listed; the first start makes them again.`);
+}
 console.log('  Logins included: anyone with this package can use those accounts. Keep it private.');
 
 const steps = IS_WIN
@@ -153,8 +239,9 @@ const steps = IS_WIN
   ]
   : [
     `1. Unzip this folder anywhere (any drive, any ${process.arch === 'arm64' ? 'Apple Silicon' : 'Intel'} Mac). Keep the folder together.`,
-    '2. Open Eisa-Bots-mac/Eisa Bots.app. If macOS says it cannot check the app: right-click it, choose Open, then Open.',
-    '   Still blocked? In Terminal: xattr -dr com.apple.quarantine "<this folder>"',
+    '2. If the folder came by download or AirDrop, macOS blocks it until you run this once in Terminal:',
+    '      xattr -dr com.apple.quarantine "<this folder>"',
+    '   Then open Eisa-Bots-mac/Eisa Bots.app. If macOS says it cannot check the app: right-click it, choose Open, then Open.',
   ];
 writeFileSync(toStage('START HERE.txt'), [
   'Eisa Bots - portable package',
@@ -172,6 +259,9 @@ writeFileSync(toStage('START HERE.txt'), [
 step(`Zip: ${zip}`);
 rmSync(zip, { force: true });
 if (IS_WIN) {
+  for (const at of dropUnzippable(stage)) {
+    console.log(`  Left out (Windows cannot zip this name): ${path.relative(stage, at)}`);
+  }
   // bsdtar writes zip64 when needed; Explorer and 7-Zip both open it.
   execFileSync(path.join(SYSTEM32, 'tar.exe'), ['-a', '-c', '-f', zip, '-C', dest, NAME], { stdio: 'inherit' });
 } else {

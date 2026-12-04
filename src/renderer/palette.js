@@ -96,6 +96,12 @@ export class Palette {
       item.innerHTML = `${group}<span class="pal-label">${escapeHtml(command.label)}</span>${hint}`;
       return item;
     }));
+    if (this.#shown.length === 0) {
+      const none = document.createElement('li');
+      none.className = 'pal-none';
+      none.textContent = 'Nothing matches. Try another word.';
+      this.list.append(none);
+    }
   }
 
   /** @param {KeyboardEvent} event */

@@ -15,11 +15,12 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, DATA_DIR, HERMES_DIR, HERMES_HOME, HEADROOM_VENV, HYDRA_ROOT, IS_WIN, LITE_STATE_FILE, MEDIA_VENV, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
+import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, HEADROOM_VENV, HYDRA_ROOT, IS_WIN, LITE_STATE_FILE, MEDIA_VENV, UV_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
 
 const ROOT_FILE = path.join(DATA_DIR, 'eisa-bots-root.txt');
+const LINKS_FILE = path.join(DATA_DIR, 'eisa-bots-links.json');
 const POWERSHELL = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
 
 /**
@@ -37,6 +38,7 @@ export function psQuote(s) {
  * @returns {{ from: string, files: number } | undefined}  What was repaired, if anything.
  */
 export function repairMovedFolder() {
+  restoreLinks();
   try {
     const previous = previousRoot();
     let files = 0;
@@ -48,6 +50,7 @@ export function repairMovedFolder() {
       dropGatewayRecords();
       repointShortcut();
       repointLinks(previous);
+      repointJunctions(previous);
       for (const file of new Set([...filesToRepair(), ...scanForOldRoot(bare(previous))])) {
         // One locked or read-only file must not stop the rest, nor keep the
         // new root from being recorded.
@@ -64,6 +67,52 @@ export function repairMovedFolder() {
     return previous && !samePath(previous, HYDRA_ROOT) ? { from: previous, files } : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * First start of a portable package (portable.mjs): a zip cannot hold Windows
+ * links, so the package lists them in data/eisa-bots-links.json and they are
+ * made again here: pnpm's package links in runtime\hermes-agent, uv's Python
+ * junctions, the Hugging Face cache's snapshot links. The list is removed once
+ * every link is in place; until then each start tries the missing ones again.
+ */
+function restoreLinks() {
+  try {
+    const listed = readText(LINKS_FILE);
+    if (!listed) return;
+    let failed = 0;
+    for (const { link, target, dir, rooted } of JSON.parse(listed)) {
+      const at = path.join(HYDRA_ROOT, link);
+      const to = rooted ? path.join(HYDRA_ROOT, target) : path.resolve(path.dirname(at), target);
+      try {
+        // Already there, or its folder or its target did not come along: nothing to make.
+        if (lstatSync(at, { throwIfNoEntry: false }) || !existsSync(path.dirname(at)) || !existsSync(to)) continue;
+        if (rooted) symlinkSync(to, at, 'junction');
+        else makeLink(target, to, at, dir);
+      } catch {
+        failed++;
+      }
+    }
+    if (!failed) rmSync(LINKS_FILE, { force: true });
+  } catch {
+    // An unreadable list restores nothing; the tools that needed a link say so themselves.
+  }
+}
+
+/**
+ * A relative link, as it was. Windows lets only an administrator (or Developer
+ * Mode) make one, so without that right a folder becomes a junction and a file
+ * a copy.
+ * @param {string} target  As the link stored it. @param {string} to  The same, resolved.
+ * @param {string} at @param {boolean} dir
+ */
+function makeLink(target, to, at, dir) {
+  try {
+    symlinkSync(target, at, dir ? 'dir' : 'file');
+  } catch {
+    if (dir) symlinkSync(to, at, 'junction');
+    else copyFileSync(to, at);
   }
 }
 
@@ -175,7 +224,9 @@ function filesToRepair() {
   const installs = path.join(HERMES_HOME, 'installs');
   for (const install of list(installs)) {
     const root = path.join(installs, install);
-    files.push(path.join(root, 'facts.json'));
+    // .project-root: the checkout this state belongs to. Hermes compares it
+    // with the install key and treats a state whose checkout is gone as an orphan.
+    files.push(path.join(root, 'facts.json'), path.join(root, 'inputs', '.project-root'));
     const venvs = [
       ...list(path.join(root, 'environments')).map((e) => path.join(root, 'environments', e, 'venv')),
       ...list(path.join(root, 'test-environment')).map((e) => path.join(root, 'test-environment', e, 'venv')),
@@ -306,6 +357,35 @@ function replaceAllInsensitive(text, find, replacement, boundary) {
 /** A root without its trailing separator: "E:\\" becomes "E:", "/Volumes/X/" "/Volumes/X". @param {string} p */
 function bare(p) {
   return p.replace(/[\\/]+$/, '') || p;
+}
+
+/**
+ * Windows: uv keeps one junction per Python minor version
+ * (python\cpython-3.11-windows-x86_64-none -> cpython-3.11.15-...), and venvs
+ * name that junction as their home (Headroom's, Hermes' pm runtime). A
+ * junction's target is always absolute, so after a move it still points into
+ * the old folder. Re-create each one whose target was inside the old root.
+ * @param {string} previous
+ */
+function repointJunctions(previous) {
+  if (!IS_WIN) return;
+  for (const dir of [path.join(UV_DIR, 'python'), path.join(HERMES_TOOLS_DIR, 'python')]) {
+    for (const name of list(dir)) {
+      const link = path.join(dir, name);
+      try {
+        if (!lstatSync(link).isSymbolicLink()) continue;
+        const inside = path.relative(previous, readlinkSync(link));
+        if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) continue;
+        const target = path.join(HYDRA_ROOT, inside);
+        if (!existsSync(target)) continue;
+        // Removes the junction only, never the folder it points to.
+        unlinkSync(link);
+        symlinkSync(target, link, 'junction');
+      } catch {
+        // That Python keeps the old target; the rest are fixed.
+      }
+    }
+  }
 }
 
 /**

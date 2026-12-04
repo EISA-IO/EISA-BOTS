@@ -13,6 +13,8 @@ import {
 import { readHydraSettings } from './settings.js';
 import { psQuote } from './relocate.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
+import { OLLAMA_PREFIX, localModelChoices } from './ollama.js';
+import { CODEX_PLAIN_ARGS, claudePlainArgs, codexCloudInstructions } from './plain.js';
 
 /**
  * @typedef {object} AgentInfo
@@ -93,7 +95,9 @@ export function baseEnvironment() {
   const inherited = env[pathKey] ?? '';
   delete env[pathKey];
   Object.assign(env, {
-    PATH: [...PATH_PREPEND, inherited].join(path.delimiter),
+    // macOS: an app started from Finder gets only the system folders, not Homebrew's.
+    PATH: [...PATH_PREPEND, inherited, ...(IS_WIN ? [] : ['/opt/homebrew/bin', '/usr/local/bin'].filter((dir) => !inherited.split(path.delimiter).includes(dir)))]
+      .filter(Boolean).join(path.delimiter),
     HOME: DATA_DIR,
     USERPROFILE: DATA_DIR,
     CLAUDE_CONFIG_DIR: CLAUDE_DIR,
@@ -142,6 +146,10 @@ export function baseEnvironment() {
   // is Chromium and drives the same way.
   const edge = path.join(env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe');
   if (IS_WIN && !env.CHROME_PATH && existsSync(edge)) env.CHROME_PATH = edge;
+  if (!IS_WIN && !env.CHROME_PATH) {
+    const browser = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge'].find((file) => existsSync(file));
+    if (browser) env.CHROME_PATH = browser;
+  }
   return env;
 }
 
@@ -151,18 +159,22 @@ export function baseEnvironment() {
  */
 export function listAgents(hermesModel) {
   const settings = readHydraSettings();
+  // Local Ollama models, as "ollama:<name>", after each agent's own.
+  const local = localModelChoices();
   return [
-    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings), models: CLAUDE_MODELS },
-    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: codexModels() },
-    { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel },
-    { id: 'pwsh', label: IS_WIN ? 'PowerShell' : 'Terminal', glyph: '>', available: true },
+    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings), models: [...CLAUDE_MODELS, ...local] },
+    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: [...codexModels(), ...local] },
+    // Hermes' OpenRouter choices are fetched by the page; only the local ones come from here.
+    { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel, models: local },
+    { id: 'pwsh', label: IS_WIN ? 'PowerShell' : 'Shell', glyph: '>', available: true },
   ];
 }
 
 /**
  * @param {SpawnRequest} request
  * @param {string} folder
- * @param {{ headroomUrl?: string, hermesModel: string }} options
+ * @param {{ headroomUrl?: string, hermesModel: string, local?: import('./ollama.js').PreparedModel }} options
+ *   local: run on this local Ollama model (ollama.js prepareModel) instead of the agent's cloud model.
  * @returns {Promise<LaunchSpec>}
  */
 export async function launchSpec(request, folder, options) {
@@ -170,18 +182,32 @@ export async function launchSpec(request, folder, options) {
   const settings = readHydraSettings();
   const env = baseEnvironment();
   const perm = settings.get('perm') ?? '';
+  const local = options.local;
   /** @type {string[]} */
   const args = [];
 
   switch (agentId) {
     case 'claude': {
-      const model = request.model ?? claudeModel(settings);
+      const model = local ? local.model : request.model ?? claudeModel(settings);
       if (model) args.push('--model', model);
       const effort = settings.get('claudeEffort');
-      if (effort) args.push('--effort', effort.toLowerCase());
+      // A local model takes the Ollama panel's thinking level; "off" is carried by the address (ollama.js).
+      if (local ? local.effort !== 'none' : effort) args.push('--effort', local ? local.effort : String(effort).toLowerCase());
       args.push(...claudePermissionArgs(perm));
       if (request.session) args.push(request.resume ? '--resume' : '--session-id', request.session);
-      if (options.headroomUrl) env.ANTHROPIC_BASE_URL = options.headroomUrl;
+      if (local) {
+        Object.assign(env, claudeOllamaEnvironment(local));
+        // A local model runs without RTK and Caveman (plain.js).
+        args.push(...claudePlainArgs());
+      } else {
+        // Claude goes straight to Anthropic, never through Headroom: Remote Control (claude.ai/code and
+        // the Claude phone app drive this terminal) is refused behind any proxy address, and the user
+        // wants /remote-control to work in every Claude terminal. An address inherited from whatever
+        // started the app would block it just the same.
+        delete env.ANTHROPIC_BASE_URL;
+        // Started with it already on; any other Claude terminal turns it on with /remote-control.
+        if (request.mode === 'remote') args.push('--remote-control', path.basename(folder) || 'Eisa Bots');
+      }
       return { file: CLAUDE_EXE, args, env };
     }
     case 'codex': {
@@ -192,12 +218,37 @@ export async function launchSpec(request, folder, options) {
       // which needs a proxy Lite does not run. Pin OpenAI on the command line,
       // as full Hydra does; other providers keep config.toml's choice.
       const model = request.model ?? settings.get('codexModel');
-      if ((settings.get('codexProvider') ?? 'openai') === 'openai') {
-        args.push('-c', 'model_provider="openai"');
-        if (model) args.push('--model', model);
-      }
       const effort = settings.get('codexEffort');
-      if (effort) args.push('-c', `model_reasoning_effort="${effort.toLowerCase()}"`);
+      // RTK and Caveman: cloud terminals are told to use them here; a local
+      // model runs without them (plain.js).
+      const compression = codexCloudInstructions();
+      if (local) args.push(...CODEX_PLAIN_ARGS);
+      else if (compression) args.push('-c', `developer_instructions=${JSON.stringify(compression)}`);
+      if (local) {
+        // Eisa's Ollama server as a provider of its own, set up the way
+        // `ollama launch codex` does. The catalog tells Codex the model's
+        // context window and abilities, which it only knows for OpenAI's.
+        args.push(
+          '-c', 'model_provider="eisa-ollama"',
+          '-c', 'model_providers.eisa-ollama.name="Ollama"',
+          '-c', `model_providers.eisa-ollama.base_url="${local.url}/v1/"`,
+          '-c', 'model_providers.eisa-ollama.wire_api="responses"',
+          '-c', `model_catalog_json=${JSON.stringify(local.catalog)}`, // a JSON string is a valid TOML string
+          '--model', local.model,
+          '-c', `model_reasoning_effort="${local.effort}"`,
+        );
+      } else {
+        if ((settings.get('codexProvider') ?? 'openai') === 'openai') {
+          args.push('-c', 'model_provider="openai"');
+          if (model) args.push('--model', model);
+          // Headroom's own recipe for Codex (`headroom wrap codex`).
+          if (options.headroomUrl) {
+            args.push('-c', `openai_base_url="${options.headroomUrl}/v1"`);
+            env.OPENAI_BASE_URL = `${options.headroomUrl}/v1`;
+          }
+        }
+        if (effort) args.push('-c', `model_reasoning_effort="${effort.toLowerCase()}"`);
+      }
       args.push(...codexPermissionArgs(perm));
       // `codex resume <id>` takes the same options as a fresh start.
       if (request.session && request.resume) args.unshift('resume', request.session);
@@ -206,7 +257,10 @@ export async function launchSpec(request, folder, options) {
     case 'hermes': {
       const mode = request.mode ?? 'chat';
       if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
-      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model: request.model ?? options.hermesModel, perm, resume: request.resume ? request.session : undefined }), env);
+      const model = local ? OLLAMA_PREFIX + local.model : request.model ?? options.hermesModel;
+      // A local model that can think takes the Ollama panel's thinking level.
+      const reasoning = local?.thinking ? local.effort : undefined;
+      return hermesLaunch(hermesArgs(mode, { profile: request.profile, model, perm, reasoning, resume: request.resume ? request.session : undefined }), env);
     }
     case 'pwsh':
       // "Build portable package…": the packager runs in this pane and writes
@@ -231,8 +285,33 @@ export async function launchSpec(request, folder, options) {
 }
 
 /**
- * Only native Anthropic model ids. Local and OpenRouter models need Hydra's
- * provider bridge, which Lite does not carry; Claude then uses its own default.
+ * Claude Code on a local model: Ollama serves the Anthropic Messages API
+ * itself. These are the settings `ollama launch claude` starts it with; no
+ * Anthropic login is used or needed.
+ * @param {import('./ollama.js').PreparedModel} local
+ * @returns {Record<string, string>}
+ */
+function claudeOllamaEnvironment(local) {
+  return {
+    ANTHROPIC_BASE_URL: local.claudeUrl,
+    ANTHROPIC_AUTH_TOKEN: 'ollama',
+    ANTHROPIC_API_KEY: '',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: local.model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: local.model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: local.model,
+    CLAUDE_CODE_SUBAGENT_MODEL: local.model,
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(local.context),
+    CLAUDE_CODE_ATTRIBUTION_HEADER: '0',
+    CLAUDE_CODE_AUTO_MODE_SERVER: '0',
+    CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1',
+    CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
+    CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off',
+  };
+}
+
+/**
+ * The configured default: only native Anthropic model ids. A local model is
+ * picked per terminal (the "ollama:<name>" choices in the model dropdown).
  * @param {Map<string, string>} settings
  */
 function claudeModel(settings) {

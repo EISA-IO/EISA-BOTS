@@ -9,7 +9,7 @@ export interface AgentInfo {
   icon?: string;
   available: boolean;
   model?: string;
-  /** Choices for the new-terminal model dropdown (Claude, Codex). */
+  /** Choices for the new-terminal model dropdown; local Ollama models are "ollama:<name>". */
   models?: { id: string; label: string }[];
 }
 
@@ -80,9 +80,62 @@ export interface OpenRouterModel {
   completion: number;
 }
 
+/** A model in Eisa's own Ollama (main/ollama.js). */
+export interface LocalModel {
+  name: string;
+  /** Bytes on disk. */
+  size: number;
+  modified: string;
+  /** Parameter count, e.g. "9.7B". */
+  params: string;
+  quant: string;
+  /** completion, tools, vision, thinking… Agents need "tools". */
+  capabilities: string[];
+  maxContext: number;
+  /** Context the model's own configuration asks for, when it sets one. */
+  numCtx?: number;
+  /** Context agent terminals run it with. */
+  agentContext: number;
+  /** The model's configuration, as `ollama show` prints it. */
+  parameters: string;
+  loaded: boolean;
+  /** Bytes of GPU memory held while loaded. */
+  vram: number;
+  favorite: boolean;
+}
+
+export interface OllamaStatus {
+  installed: boolean;
+  running: boolean;
+  version?: string;
+  port: number;
+  /** Where the models are stored. */
+  folder: string;
+  /** Context for agent terminals. */
+  context: number;
+  /** Thinking in agent terminals, for models that can think. */
+  thinking: 'off' | 'low' | 'medium' | 'high';
+  /** Close other Ollama servers when Eisa's starts. */
+  exclusive: boolean;
+  /** Other Ollama programs running on this PC (their paths). */
+  others: string[];
+  models: LocalModel[];
+}
+
+export interface PullProgress {
+  /** What the download was asked as; names it until `done`. */
+  key: string;
+  name: string;
+  status: string;
+  completed: number;
+  total: number;
+  done?: boolean;
+  error?: string;
+}
+
 export interface SpawnRequest {
   agent: string;
-  /** Hermes only: chat | bot | gateway | gateway-setup | cron | setup | doctor. */
+  /** Hermes: chat | bot | gateway | gateway-setup | cron | setup | doctor. Claude: remote (started with Remote Control on). */
   mode?: string;
   /** Hermes only: the bot (profile) to run as. */
   profile?: string;
@@ -162,6 +215,24 @@ export interface HydraBridge {
   readClipboard(): Promise<string>;
   writeClipboard(text: string): Promise<void>;
   pathForFile(file: File): string;
+
+  /** The agent list again: its model choices change when local models are added or removed. */
+  agents(): Promise<AgentInfo[]>;
+  /** start: bring Eisa's Ollama server up first (opening the panel does). */
+  ollamaStatus(start?: boolean): Promise<OllamaStatus>;
+  ollamaStop(): Promise<OllamaStatus>;
+  /** Starts a download and resolves to its key at once; progress arrives through onOllamaProgress. */
+  ollamaPull(name: string): Promise<string>;
+  ollamaCancel(key: string): Promise<void>;
+  ollamaDelete(name: string): Promise<OllamaStatus>;
+  ollamaRename(from: string, to: string): Promise<OllamaStatus>;
+  ollamaUnload(name: string): Promise<OllamaStatus>;
+  ollamaFavorite(name: string, on: boolean): Promise<OllamaStatus>;
+  ollamaContext(context: number): Promise<OllamaStatus>;
+  ollamaThinking(level: OllamaStatus['thinking']): Promise<OllamaStatus>;
+  ollamaExclusive(on: boolean): Promise<OllamaStatus>;
+  ollamaStopOthers(): Promise<OllamaStatus>;
+  onOllamaProgress(listener: (progress: PullProgress) => void): void;
 
   /** Saves the open terminals; returns Codex/Hermes session ids found since the last save, by pane id. */
   saveWorkspace(workspace: Workspace): Promise<Record<number, string>>;

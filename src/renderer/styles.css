@@ -82,7 +82,8 @@ kbd {
   align-items: center;
   gap: 10px;
   /* Leave room for the native window controls overlay. */
-  padding: 0 calc(100vw - env(titlebar-area-width, 100vw) + 8px) 0 12px;
+  /* Windows: the controls are on the right. macOS: the traffic lights are on the left (titlebar-area-x). */
+  padding: 0 calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 8px) 0 calc(env(titlebar-area-x, 0px) + 12px);
   -webkit-app-region: drag;
   border-bottom: 1px solid var(--line);
   user-select: none;
@@ -504,6 +505,9 @@ kbd {
 #skill-list .none { padding: 8px; color: var(--faint); }
 
 .skills-btn { font: 500 12px var(--ui); padding: 0 8px; }
+/* A model download in flight: shown on the Ollama button at every window width. */
+.ol-progress { margin-left: 6px; padding: 0 5px; border-radius: 8px; font: 10px/16px var(--mono); color: var(--bg); background: var(--accent); }
+.ol-progress.is-warn { background: var(--muted); }
 .count {
   padding: 0 5px;
   border-radius: 8px;
@@ -692,7 +696,8 @@ kbd {
 /* Buttons never squeeze into each other; the model name gives way first. */
 .bar > :not(.bar-fill, .folder) { flex-shrink: 0; }
 .folder { min-width: 0; }
-@media (max-width: 2100px) { .hermes-btn .count { display: none; } }
+@media (max-width: 2100px) { #hermes-model-short { display: none; } }
+.pal-none { padding: 10px 14px; color: var(--faint); font-size: 12.5px; }
 .hermes-btn.is-active .count { background: var(--accent); }
 .hermes-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
 .hermes-dot.is-missing { background: var(--attention); animation: pulse 1.4s infinite; }
@@ -793,3 +798,62 @@ kbd {
   font: 600 12px var(--ui); color: var(--text); background: var(--surface-2); border: 1px solid var(--line);
 }
 .title-folder-row button:hover, .title-folder-row button:focus-visible { border-color: var(--accent); color: var(--accent); outline: none; }
+
+/* ------------------------------------------------------------ ollama */
+
+.hermes-dot.is-off { background: var(--exited); }
+.ollama-panel { width: min(540px, calc(100vw - 16px)); }
+.ollama-panel select {
+  height: 30px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  outline: none;
+  color: var(--text);
+  background: var(--bg);
+  font: 12.5px var(--ui);
+}
+.ollama-panel select:focus { border-color: var(--accent); }
+.ol-options {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  justify-items: start;
+  gap: 8px 12px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.ol-options > :nth-child(even) { justify-self: end; }
+.ollama-panel .ol-others { color: var(--busy); }
+.ol-total { font: 11px var(--mono); color: var(--faint); letter-spacing: 0; text-transform: none; }
+
+.ol-pulls { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.ol-pulls:empty { display: none; }
+.ol-pulls li { padding: 6px 8px; border-radius: 6px; background: var(--bg); }
+.ol-pull-head { display: flex; align-items: center; gap: 8px; }
+.ol-pull-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12px var(--mono); }
+.ol-pull-head span { color: var(--faint); font: 11px var(--mono); white-space: nowrap; }
+
+.ol-models { margin-top: 8px; }
+.ol-models li { display: block; }
+.ol-models li.is-loaded { box-shadow: inset 2px 0 0 var(--accent); }
+.ol-head { display: flex; align-items: center; gap: 6px; }
+.ol-head strong { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 12.5px var(--mono); }
+.ol-star { flex: none; width: 20px; height: 20px; padding: 0; color: var(--faint); font-size: 14px; line-height: 1; }
+.ol-star:hover, .ol-star.is-on { color: var(--busy); }
+.ol-meta { color: var(--faint); font: 11px var(--mono); white-space: nowrap; }
+.ol-caps { margin: 3px 0 6px 26px; color: var(--faint); font-size: 11.5px; }
+.ol-caps .is-warn { color: var(--attention); }
+.ol-acts { display: flex; flex-wrap: wrap; gap: 4px; margin-left: 26px; }
+.ol-acts .ol-gap { flex: 1; }
+.ol-params {
+  margin: 6px 0 0 26px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font: 11.5px var(--mono);
+  white-space: pre-wrap;
+}
+.ol-none { padding: 8px; color: var(--faint); font-size: 12px; }

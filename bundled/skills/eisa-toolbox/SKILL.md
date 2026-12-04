@@ -213,10 +213,22 @@ works in a real browser.
 | Karpathy guidelines | Think before coding, simplest working change, touch only what the task needs, verify before calling it done | `/karpathy-guidelines`, or say "use karpathy" |
 | RTK | Compresses shell output before Claude reads it; a hook adds it automatically | `rtk gain`, `rtk gain --history`, `rtk discover` |
 | Caveman | Terse replies with all technical detail kept | `/caveman-help` lists the modes; say "normal mode" to stop |
-| Headroom | Compresses context through a local proxy (port 8787, about 150 MB RAM) | Click its chip in the title bar; new Claude terminals use it |
+| Headroom | Compresses what Codex sends through a local proxy (about 150 MB RAM) | Turn it on in the token-savers panel in the title bar; new Codex terminals use it. Claude never does, so /remote-control works; local-model terminals never do either |
 | i-have-adhd | Leads with the next action, numbers steps, restates state, cuts tangents | `/i-have-adhd` to turn on for the session |
 
 The green "saved" button in the title bar adds up what these tools measured.
+
+## Local models (Ollama)
+
+Eisa Bots runs its own Ollama server (port 11534, models in `data/ollama`). The Ollama button in the title bar opens its panel:
+
+| Setting | What it does |
+| --- | --- |
+| Download | Any model from ollama.com by name or link; one button fetches the default, `orcarouter/Qwen4-35B-A3B-abliterated` (about 33 GB) |
+| Context size for local models | How much text the model keeps in view in agent terminals (65,536 tokens by default) |
+| Thinking level for local models | Off, Low (default), Medium, High. Applies to new Claude, Codex and Hermes terminals on a local model |
+
+A model that lists `tools` can be picked as the model of a new Claude, Codex or Hermes terminal. Those terminals run without RTK, Caveman and Headroom.
 
 ## Keeping it current
 

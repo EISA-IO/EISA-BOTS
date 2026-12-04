@@ -33,6 +33,7 @@ jobs:
           ../data/bin/ffprobe -version | head -1
           ../data/bin/rtk --version
           ../data/bin/uv --version
+          ../runtime/ollama/ollama --version
           ../data/bin/yt-dlp --version
           ../runtime/video-editor/whisper.cpp/build/bin/whisper-cli --help > /dev/null
           ls ../data/.claude/skills/hallmark ../data/.claude/skills/impeccable ../data/.claude/skills/eisa-toolbox
@@ -48,6 +49,15 @@ jobs:
             console.log(agents.map((x) => x.id + '=' + x.available).join(' '));
             if (!agents.every((x) => x.available)) process.exit(1);
             for (const s of await t.toolStatus()) console.log(s.id, s.on, s.version ?? '', s.detail);
+            // Ollama: the app starts its own server on its own port, sees it, and stops it again.
+            const o = await import('./src/main/ollama.js');
+            const url = await o.ensureOllama(a.baseEnvironment());
+            const status = await o.ollamaStatus();
+            console.log('ollama', url, 'running=' + status.running, status.version, 'models in', status.folder);
+            await o.stopOllama();
+            const after = await o.ollamaStatus();
+            console.log('ollama after stop: running=' + after.running);
+            if (!status.running || after.running) process.exit(1);
           "
 
       - name: Typecheck and tests
@@ -114,6 +124,7 @@ jobs:
           ../data/bin/ffmpeg.exe -version | head -1
           ../data/bin/rtk.exe --version
           ../data/bin/uv.exe --version
+          ../runtime/ollama/ollama.exe --version
           ../data/bin/yt-dlp.exe --version
           ../runtime/hermes/git/cmd/git.exe --version
           ../runtime/video-editor/whisper.cpp/build/bin/whisper-cli.exe --help > /dev/null
@@ -130,6 +141,15 @@ jobs:
             console.log(agents.map((x) => x.id + '=' + x.available).join(' '));
             if (!agents.every((x) => x.available)) process.exit(1);
             for (const s of await t.toolStatus()) console.log(s.id, s.on, s.version ?? '', s.detail);
+            // Ollama: the app starts its own server on its own port, sees it, and stops it again.
+            const o = await import('./src/main/ollama.js');
+            const url = await o.ensureOllama(a.baseEnvironment());
+            const status = await o.ollamaStatus();
+            console.log('ollama', url, 'running=' + status.running, status.version, 'models in', status.folder);
+            await o.stopOllama();
+            const after = await o.ollamaStatus();
+            console.log('ollama after stop: running=' + after.running);
+            if (!status.running || after.running) process.exit(1);
           "
 
       - name: Typecheck and tests
