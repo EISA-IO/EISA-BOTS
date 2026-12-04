@@ -171,6 +171,22 @@ Code, Codex and Hermes. A terminal on a local model:
   the app that adds that instruction. Some models, the default one among them,
   only tell Off from On and think the same at Low, Medium and High.
 
+Speed, measured with the default model on an RTX 4090 (24 GB; 63% of the
+model on the GPU at 65,536 context): about 70 tokens a second written, 4,000
+read, 15 s to load. In Hermes the same small coding task took 146 s with
+thinking on and 43 s with thinking Off, with a working result both times:
+most of what the model writes with thinking on is thinking. A 131,072 context
+costs about 15% of the writing speed and half the reading speed.
+
+A Hermes profile that runs on a local model also gets two settings in its
+`config.yaml`, because one GPU serves everything Hermes does:
+`auxiliary.compression.reasoning_effort: none` (the summary that compresses a
+full conversation: 9 s against 29 s) and
+`auxiliary.background_review.enabled: false` (the review after a turn runs on
+the same model, so the next message waited minutes for it). What the profile
+had before is kept in `eisa-local-tuning.json` in its Hermes home and put
+back when the profile next starts on a cloud model.
+
 ## Claude Remote Control
 
 Claude terminals always talk to Anthropic directly, never through Headroom, so

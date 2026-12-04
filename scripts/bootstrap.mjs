@@ -55,7 +55,7 @@ const GIT_VERSION = '2.54.0'; // git-for-windows PortableGit (Windows only)
 const RTK_VERSION = '1.3.0';
 const UV_VERSION = '0.11.14';
 const HEADROOM = 'headroom-ai[all]==0.45.0';
-const HERMES_COMMIT = 'a6d60eda2aa6d0bf59189a79647ca8e35600a141'; // NousResearch/hermes-agent v0.23.6
+const HERMES_COMMIT = 'a9bab2259ed7810996245bd0cb47479e721ea6db'; // NousResearch/hermes-agent main on 2026-12-04, 1,841 commits after v0.23.6
 // ollama/ollama release; the sha256 values are that release's own sha256sum.txt.
 const OLLAMA_VERSION = '0.40.21';
 const OLLAMA_ASSETS = {

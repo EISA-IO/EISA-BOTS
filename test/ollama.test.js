@@ -2,7 +2,7 @@
 // how that setting reaches each agent's command line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
@@ -12,7 +12,7 @@ mkdirSync(path.join(root, 'runtime'), { recursive: true });
 process.env.HYDRA_ROOT = root;
 const { modelName, ollamaStatus, setAgentThinking } = await import('../src/main/ollama.js');
 const { launchSpec } = await import('../src/main/agents.js');
-const { hermesArgs } = await import('../src/main/hermes.js');
+const { configValue, hermesArgs } = await import('../src/main/hermes.js');
 
 test('a model name from what was typed or pasted', () => {
   assert.equal(modelName('qwen3:8b'), 'qwen3:8b');
@@ -75,4 +75,22 @@ test('Hermes chat: no --reasoning (its TUI refuses the flag and starts no sessio
   const args = hermesArgs('chat', { model: 'ollama:m-ctx65536', perm: '' });
   assert.ok(!args.includes('--reasoning'), args.join(' '));
   assert.equal(after(args, '--model'), 'm-ctx65536');
+});
+
+test('a value from a Hermes config by dotted key', () => {
+  const home = path.join(root, 'data', 'eisa-hermes');
+  mkdirSync(home, { recursive: true });
+  writeFileSync(path.join(home, 'config.yaml'), [
+    'plugins:', '  enabled:', '    - eisa-tools', 'model:', '  provider: openrouter', "  default: 'a/b-1'",
+    'auxiliary:', '  compression:', '    reasoning_effort: none', '  background_review:', '    enabled: false', 'enabled: top', '',
+  ].join('\n'));
+  assert.equal(configValue(undefined, 'model.provider'), 'openrouter');
+  assert.equal(configValue(undefined, 'model.default'), 'a/b-1');
+  assert.equal(configValue(undefined, 'auxiliary.compression.reasoning_effort'), 'none');
+  assert.equal(configValue(undefined, 'auxiliary.background_review.enabled'), 'false');
+  // A key of the same name in another block, or after the block ended, is not this one.
+  assert.equal(configValue(undefined, 'auxiliary.compression.enabled'), undefined);
+  assert.equal(configValue(undefined, 'model.enabled'), undefined);
+  assert.equal(configValue(undefined, 'enabled'), 'top');
+  assert.equal(configValue(undefined, 'nothing.here'), undefined);
 });

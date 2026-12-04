@@ -10,7 +10,7 @@
 //  - the OpenRouter model catalogue the model picker shows.
 
 import { execFile } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -259,6 +259,82 @@ export async function ensureLocalReasoning(model, effort, profile, env) {
   const now = block.split(/\r?\n/).map((line) => /^    (['"]?)(.+)\1:\s*['"]?([^'"\s]*)/.exec(line)).find((found) => found?.[2] === name)?.[3];
   if (now === value) return;
   await hermes([...(named ? ['-p', profile] : []), 'config', 'set', `agent.reasoning_overrides.${name}`, value], env);
+}
+
+/**
+ * A scalar from a profile's config by dotted key (block YAML with two-space
+ * indents, as Hermes writes it).
+ * @param {string | undefined} profile
+ * @param {string} key
+ * @returns {string | undefined} undefined when the key is not there.
+ */
+export function configValue(profile, key) {
+  const lines = readConfig(profile).split(/\r?\n/);
+  const parts = key.split('.');
+  let from = 0;
+  let end = lines.length;
+  for (const [depth, part] of parts.entries()) {
+    const indent = '  '.repeat(depth);
+    const at = lines.findIndex((line, i) => i >= from && i < end && (line === `${indent}${part}:` || line.startsWith(`${indent}${part}: `)));
+    if (at < 0) return undefined;
+    if (depth === parts.length - 1) return lines[at].slice(indent.length + part.length + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    from = at + 1;
+    // The block ends at the next line that is not indented deeper.
+    const next = lines.findIndex((line, i) => i >= from && i < end && line.trim() !== '' && !line.startsWith(`${indent} `));
+    if (next >= 0) end = next;
+  }
+  return undefined;
+}
+
+/**
+ * Hermes settings for a model that shares this computer's one GPU with
+ * everything else Hermes does: [config key, value for a local model, Hermes'
+ * own default]. Measured on the default model (RTX 4090, 65,536 context):
+ * - the summary that compresses a full conversation, written without
+ *   thinking: 9 s against 29 s (and minutes in a long working chat);
+ * - no background review after a turn: it runs on the same model, so the next
+ *   message waited minutes for it, and requests that overlapped failed.
+ */
+const LOCAL_TUNING = /** @type {const} */ ([
+  ['auxiliary.compression.reasoning_effort', 'none', ''],
+  ['auxiliary.background_review.enabled', 'false', 'true'],
+]);
+/** In a Hermes home: what each LOCAL_TUNING key held before Eisa changed it. */
+const TUNING_FILE = 'eisa-local-tuning.json';
+
+/**
+ * Applies LOCAL_TUNING to a profile that is about to run on a local model, or
+ * puts back what the profile had when it runs on a cloud model again. A value
+ * the user already set to the local one is left alone and never put back.
+ * Hermes' `config set` (seconds) only runs when something differs.
+ * @param {boolean} local  The profile is about to run on a local model.
+ * @param {string | undefined} profile
+ * @param {Record<string, string>} env
+ */
+export async function tuneForModel(local, profile, env) {
+  const named = profile !== undefined && profile !== 'default';
+  if (named && !BOT_NAME.test(profile)) throw new Error(`Invalid bot name: ${profile}`);
+  const file = path.join(named ? path.join(HERMES_HOME, 'profiles', profile) : HERMES_HOME, TUNING_FILE);
+  /** @type {Record<string, string | null>} */
+  let before = {};
+  try {
+    before = JSON.parse(readFileSync(file, 'utf8'));
+  } catch { /* Eisa has changed nothing in this profile */ }
+  const base = named ? ['-p', profile] : [];
+  if (local) {
+    for (const [key, value] of LOCAL_TUNING) {
+      const now = configValue(profile, key);
+      if (now === value) continue;
+      if (!(key in before)) before[key] = now ?? null;
+      writeFileSync(file, JSON.stringify(before));
+      await hermes([...base, 'config', 'set', key, value], env);
+    }
+  } else if (existsSync(file)) {
+    for (const [key, , standard] of LOCAL_TUNING) {
+      if (key in before) await hermes([...base, 'config', 'set', key, before[key] ?? standard], env);
+    }
+    rmSync(file, { force: true });
+  }
 }
 
 // ---------------------------------------------------------------- RTK and Caveman

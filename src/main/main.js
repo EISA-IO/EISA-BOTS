@@ -14,7 +14,7 @@ import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGa
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import {
-  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys,
+  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys, tuneForModel,
 } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { readLiteState, writeLiteState } from './settings.js';
@@ -591,20 +591,30 @@ async function localModel(agent, mode, profile, model) {
     const bots = mode === 'gateway' ? onOllama : onOllama.filter((name) => name === (profile ?? 'default'));
     if (bots.length > 0) {
       const url = await ensureOllama(env);
-      for (const bot of bots) await ensureOllamaProvider(url, bot, env);
+      for (const bot of bots) {
+        await ensureOllamaProvider(url, bot, env);
+        await tuneForModel(true, bot, env);
+      }
+    } else if (mode === 'bot') {
+      await tuneForModel(false, profile, env);
     }
     return undefined;
   }
   const wanted = model ?? (agent === 'hermes' ? state.hermesModel : undefined);
-  if (!wanted?.startsWith(OLLAMA_PREFIX)) return undefined;
+  if (!wanted?.startsWith(OLLAMA_PREFIX)) {
+    // Back on a cloud model: Hermes' own settings return (see tuneForModel).
+    if (agent === 'hermes') await tuneForModel(false, profile, env);
+    return undefined;
+  }
   const local = await prepareModel(wanted, env);
   if (agent === 'hermes') await hermesOnLocal(local, profile, env);
   return local;
 }
 
 /**
- * Points a Hermes profile at the Ollama server and gives the model the
- * Ollama panel's thinking level (only a model that can think takes one).
+ * Points a Hermes profile at the Ollama server, gives the model the Ollama
+ * panel's thinking level (only a model that can think takes one) and sets
+ * Hermes up for a model on one GPU.
  * @param {import('./ollama.js').PreparedModel} local
  * @param {string | undefined} profile
  * @param {Record<string, string>} env
@@ -612,6 +622,7 @@ async function localModel(agent, mode, profile, model) {
 async function hermesOnLocal(local, profile, env) {
   await ensureOllamaProvider(local.url, profile, env);
   if (local.thinking) await ensureLocalReasoning(local.model, local.effort, profile, env);
+  await tuneForModel(true, profile, env);
 }
 
 /** What the Hermes panel shows: the key's presence (never the key) and the bots. */
