@@ -16,6 +16,9 @@ import { Palette, escapeHtml } from './palette.js';
 /** @typedef {import('./bridge.js').LiteState} LiteState */
 /** @typedef {import('./bridge.js').HermesStatus} HermesStatus */
 /** @typedef {import('./bridge.js').OpenRouterModel} OpenRouterModel */
+
+/** A model id that is not the agent's own maker's: a local one, or one on OpenRouter. */
+const OTHER_MAKER = /^(?:ollama|openrouter):/;
 /** @typedef {import('./bridge.js').OllamaStatus} OllamaStatus */
 /** @typedef {import('./bridge.js').LocalModel} LocalModel */
 /** @typedef {import('./bridge.js').PullProgress} PullProgress */
@@ -39,6 +42,7 @@ const hydra = window.hydra;
 const byId = (id) => /** @type {HTMLElement} */ (document.getElementById(id));
 
 const ui = {
+  bar: byId('bar'),
   stage: byId('stage'),
   empty: byId('empty'),
   dropHint: byId('drop-hint'),
@@ -55,7 +59,6 @@ const ui = {
   folder: byId('folder'),
   folderName: byId('folder-name'),
   skillsBtn: byId('skills-btn'),
-  skillsCount: byId('skills-count'),
   drawer: byId('drawer'),
   skillSearch: /** @type {HTMLInputElement} */ (byId('skill-search')),
   skillList: byId('skill-list'),
@@ -64,7 +67,6 @@ const ui = {
   footMem: byId('foot-mem'),
   hermesBtn: byId('hermes-btn'),
   hermesDot: byId('hermes-dot'),
-  hermesModelShort: byId('hermes-model-short'),
   hermesPanel: byId('hermes-panel'),
   hermesModel: byId('hermes-model'),
   hermesKey: /** @type {HTMLInputElement} */ (byId('hermes-key')),
@@ -74,7 +76,6 @@ const ui = {
   botForm: /** @type {HTMLFormElement} */ (byId('bot-form')),
   ollamaBtn: byId('ollama-btn'),
   ollamaDot: byId('ollama-dot'),
-  ollamaCount: byId('ollama-count'),
   ollamaProgress: byId('ollama-progress'),
   ollamaPanel: byId('ollama-panel'),
   ollamaPower: byId('ollama-power'),
@@ -134,6 +135,7 @@ const app = {
   /** @type {Map<string, PullProgress>} Model downloads in flight (or failed, until dismissed), by key. */ pulls: new Map(),
   /** @type {OpenclawStatus | undefined} */ openclaw: undefined,
   maxTerminals: 8,
+  openRouterDefault: '',
   /** @type {Map<number, Pane>} */ panes: new Map(),
   /** @type {Map<number, Pane>} */ byPty: new Map(),
   /** @type {LayoutNode | null} */ root: null,
@@ -168,8 +170,8 @@ async function start() {
   app.state = payload.state;
   app.hermes = payload.hermes;
   app.maxTerminals = payload.maxTerminals;
-  byId('app-version').textContent = `v${payload.version}`;
-  byId('app-version').closest('.brand')?.setAttribute('title', `Eisa Bots v${payload.version}`);
+  app.openRouterDefault = payload.openRouterDefault;
+  byId('brand').title = `Eisa Bots v${payload.version}`;
 
   hydra.onData((id, data) => {
     const pane = app.byPty.get(id);
@@ -199,6 +201,9 @@ async function start() {
   void refreshOpenclaw();
   void refreshOllama();
   new ResizeObserver(() => layoutNow()).observe(ui.stage);
+  // The bar's own width and everything in it: a button appearing or a name changing can make it spill.
+  const barWatch = new ResizeObserver(() => fitBar());
+  for (const part of [ui.bar, ...ui.bar.children]) barWatch.observe(part);
   layoutNow();
 
   window.setInterval(() => {
@@ -228,7 +233,7 @@ async function start() {
   window.setInterval(() => void saveWorkspace(true), 15_000);
 
   app.skills = await hydra.skills();
-  ui.skillsCount.textContent = String(app.skills.length);
+  ui.skillsBtn.title = `Browse the ${app.skills.length} skills the agents load (Ctrl+Shift+S)`;
   renderSkills();
 }
 
@@ -254,9 +259,9 @@ async function spawn(agentId, where, options = {}) {
       : 'No OpenRouter key yet: add it in the Hermes panel');
   }
   const agent = agentId === 'hermes' && (hermes.mode || hermes.profile) ? { ...available, label: hermesLabel(hermes) }
-    // Remote Control needs Claude's own cloud: no local models in its list.
+    // Remote Control needs Claude's own cloud: no local or OpenRouter models in its list.
     : agentId === 'claude' && hermes.mode === 'remote'
-      ? { ...available, label: 'Claude Code · Remote Control', models: available.models?.filter((m) => !m.id.startsWith('ollama:')) }
+      ? { ...available, label: 'Claude Code · Remote Control', models: available.models?.filter((m) => !OTHER_MAKER.test(m.id)) }
       : available;
   const choice = await askLaunch(agent, hermes, preset);
   if (choice === null) {
@@ -515,18 +520,24 @@ function askLaunch(agent, hermes, preset) {
   // Only Hermes' chat takes --model; bots, routines and the wizards run on their own pins.
   const pickable = agent.id === 'hermes' ? (hermes.mode ?? 'chat') === 'chat' : Boolean(agent.models?.length);
   const dialogRun = ++launchDialogRun;
+  // Claude and Codex can run on any OpenRouter model; Remote Control cannot (its list has none).
+  const onOpenRouter = (agent.id === 'claude' || agent.id === 'codex') && Boolean(agent.models?.some((m) => m.id.startsWith('openrouter:')));
   const fill = () => {
-    // Hermes: its local models (from main), then OpenRouter's catalogue (fetched here).
-    const choices = agent.id === 'hermes' ? [...(agent.models ?? []), ...app.models.map((m) => ({ id: m.id, label: m.id }))] : agent.models ?? [];
+    // After the agent's own list (from main), OpenRouter's catalogue (fetched here): as it is for Hermes,
+    // as "openrouter:<id>" for Claude and Codex.
+    const own = agent.models ?? [];
+    const catalogue = agent.id === 'hermes' ? app.models.map((m) => ({ id: m.id, label: m.id }))
+      : onOpenRouter ? app.models.map((m) => ({ id: `openrouter:${m.id}`, label: `OpenRouter · ${m.id}` })) : [];
+    const choices = [...own, ...catalogue.filter((m) => !own.some((listed) => listed.id === m.id))];
     select.innerHTML = [`<option value="">Default · ${escapeHtml(agent.model ?? 'agent default')}</option>`,
       ...choices.filter((m) => m.id !== agent.model).map((m) =>
-        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label === m.id || m.id.startsWith('ollama:') ? m.label : `${m.label} · ${m.id}`)}</option>`)].join('');
+        `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label === m.id || OTHER_MAKER.test(m.id) ? m.label : `${m.label} · ${m.id}`)}</option>`)].join('');
     if (preset && choices.some((m) => m.id === preset && m.id !== agent.model)) select.value = preset;
   };
   byId('title-model-row').hidden = !pickable;
   if (pickable) {
     fill();
-    if (agent.id === 'hermes' && app.models.length === 0) {
+    if ((agent.id === 'hermes' || onOpenRouter) && app.models.length === 0) {
       void hydra.hermesModels().then((models) => { app.models = models; if (!dialog.hidden && dialogRun === launchDialogRun) fill(); });
     }
   }
@@ -612,7 +623,7 @@ function renderHermes() {
     : key.valid === false ? `Saved key (${key.hint}) was rejected by OpenRouter: paste a new one`
     : `Key saved (${key.hint})${key.valid ? ', accepted by OpenRouter' : ''}`;
   ui.hermesModel.textContent = model;
-  ui.hermesModelShort.textContent = model.split('/').pop() ?? model;
+  ui.hermesBtn.title = `Hermes · ${model}\nModel, OpenRouter key, bots and messaging platforms`;
   ui.hermesDot.classList.toggle('is-missing', !keyUsable());
   ui.hermesBtn.title = `Hermes · ${model}\n${keyText}`;
   ui.hermesKeyState.textContent = keyText;
@@ -773,7 +784,8 @@ function renderOpenclaw() {
     <li><span><code>${escapeHtml(a.id)}</code>${a.isDefault ? '<em>default</em>' : ''}</span>
       <button class="btn small" type="button" data-agent="${escapeHtml(a.id)}" title="Open a chat with this agent">Chat</button></li>`).join('');
   byId('openclaw-agent-add').textContent = openclawBusy === 'agent' ? 'Adding…' : 'New agent';
-  ui.openclawChannels.textContent = `Telegram: ${s.channels.telegram ? 'set up' : 'not set up'} · WhatsApp: ${s.channels.whatsapp ? 'linked' : 'not linked'}. A connected channel answers while the gateway runs.`;
+  const off = (/** @type {string} */ channel) => pausedHere.includes(`openclaw:${channel}`);
+  ui.openclawChannels.textContent = `Telegram: ${off('telegram') ? 'switched off on this computer' : s.channels.telegram ? 'set up' : 'not set up'} · WhatsApp: ${off('whatsapp') ? 'switched off on this computer' : s.channels.whatsapp ? 'linked' : 'not linked'}. A connected channel answers while the gateway runs.`;
   ui.openclawAutostart.classList.toggle('is-on', s.autostart);
   ui.openclawAutostart.setAttribute('aria-checked', String(s.autostart));
   ui.openclawMenu.innerHTML = s.menu.map((group) => `
@@ -933,17 +945,19 @@ async function openOpenclawModelPicker() {
   const current = s.local || s.model;
   const pick = (/** @type {string} */ id, /** @type {string} */ label) => void openclawDo('model', () => hydra.openclawModel(id), `OpenClaw now uses ${label}`);
   const key = keyUsable() ? '' : ' · needs the OpenRouter key (Hermes panel)';
+  // The model in use first, then the default one, then the catalogue as it comes.
+  const rank = (/** @type {OpenRouterModel} */ m) => (`openrouter/${m.id}` === current ? 0 : m.id === app.openRouterDefault ? 1 : 2);
   palette.open('', {
     placeholder: `OpenClaw model (now ${current || 'none'}): local, OpenRouter, or type provider/model…`,
     source: () => [
       ...s.localModels.map((m) => ({ group: m.id === current ? 'Current' : 'Local', label: m.label, hint: 'Ollama, on this computer', run: () => pick(m.id, m.label) })),
       { group: 'Other provider', label: 'Sign in to Anthropic, OpenAI, Google or another provider…', hint: "OpenClaw's own guided steps, in a pane", run: () => void spawnOpenclaw('model') },
       ...[...app.models]
-        .sort((a, b) => Number(`openrouter/${b.id}` === current) - Number(`openrouter/${a.id}` === current))
+        .sort((a, b) => rank(a) - rank(b))
         .map((m) => ({
           group: `openrouter/${m.id}` === current ? 'Current' : 'OpenRouter',
           label: `openrouter/${m.id}`,
-          hint: `${compact(m.context)} context · ${price(m.prompt)} in / ${price(m.completion)} out per million tokens${key}`,
+          hint: `${m.id === app.openRouterDefault ? 'default · ' : ''}${compact(m.context)} context · ${price(m.prompt)} in / ${price(m.completion)} out per million tokens${key}`,
           run: () => pick(`openrouter/${m.id}`, m.id),
         })),
     ],
@@ -990,6 +1004,7 @@ function openConnect(target, platform) {
 }
 
 function closeConnect() {
+  void refreshPaused();
   if (!connect) return;
   if (connect.poll) clearInterval(connect.poll);
   if (connect.platform === 'whatsapp') void hydra.messaging('whatsapp-cancel').catch(() => {});
@@ -1166,7 +1181,28 @@ async function submitConnect() {
   }
 }
 
+/** Channels a copy brought from another computer, switched off on this one ("openclaw:telegram", …). @type {string[]} */
+let pausedHere = [];
+
+/** Shows "Resume messaging here" in the panel of each tool that has something switched off. */
+async function refreshPaused() {
+  pausedHere = await hydra.messaging('paused').catch(() => []);
+  for (const button of document.querySelectorAll('button[data-resume]')) {
+    /** @type {HTMLElement} */ (button).hidden = !pausedHere.some((item) => item.startsWith(`${/** @type {HTMLElement} */ (button).dataset.resume}:`));
+  }
+  renderOpenclaw();
+}
+
 function bindConnect() {
+  void refreshPaused();
+  document.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest?.('button[data-resume]');
+    if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+    button.disabled = true;
+    hydra.messaging('resume', { target: button.dataset.resume })
+      .then((resumed) => toast(resumed.length ? `Switched on here: ${resumed.join(', ')}. Switch them off on the other computer.` : 'Nothing was switched off.'), (error) => toast(errorText(error)))
+      .finally(() => { button.disabled = false; void refreshPaused(); void refreshOpenclaw(); });
+  });
   document.addEventListener('click', (event) => {
     const button = /** @type {HTMLElement} */ (event.target).closest?.('button[data-connect]');
     if (!(button instanceof HTMLElement)) return;
@@ -1241,7 +1277,6 @@ function renderOllama() {
   if (!s) return;
   const count = `${s.models.length} local model${s.models.length === 1 ? '' : 's'}`;
   ui.ollamaDot.classList.toggle('is-off', !s.running);
-  ui.ollamaCount.textContent = String(s.models.length);
   ui.ollamaBtn.title = `Ollama · ${s.running ? `running on port ${s.port}` : 'stopped; starts when a terminal needs it'} · ${count}`;
   ui.ollamaPower.hidden = !s.installed;
   ui.ollamaPower.textContent = s.running ? 'Stop' : 'Start';
@@ -2060,7 +2095,7 @@ function glyphHtml(a) {
 
 function renderSpawners() {
   const available = app.agents.filter((a) => a.available);
-  ui.spawners.innerHTML = available.map((a) => `
+  ui.spawners.innerHTML = '<span class="spawn-label">New</span>' + available.map((a) => `
     <button class="chip" draggable="true" data-agent="${a.id}"
       title="New ${escapeHtml(a.label)}${a.model ? ` · ${escapeHtml(a.model)}` : ''} — click to add, or drag onto a terminal's edge to place it">
       ${glyphHtml(a)}${escapeHtml(a.label.split(' ')[0])}
@@ -2095,6 +2130,8 @@ const PRESET_ICONS = {
 };
 
 function renderPresets() {
+  // One terminal fills the window whatever the layout.
+  ui.presets.hidden = app.panes.size < 2;
   ui.presets.innerHTML = PRESETS.map((p) => `
     <button class="icon-btn preset ${p === app.preset && !app.custom ? 'is-active' : ''}" data-preset="${p}"
       title="${p[0].toUpperCase() + p.slice(1)} layout: arranges all terminals (Ctrl+Shift+G for the next layout)">
@@ -2106,8 +2143,7 @@ function renderPresets() {
   };
 }
 
-const SEGMENT_LABELS = /** @type {Record<string, string>} */ ({ rtk: 'RTK', caveman: 'CAVE', headroom: 'HDRM' });
-/** What each token saver does, for the tooltip of the short labels above. */
+/** What each token saver does, for the pill's tooltip. */
 const TOOL_PURPOSE = /** @type {Record<string, string>} */ ({ rtk: 'shortens command output', caveman: 'short replies', headroom: 'shortens what Codex sends' });
 /** @type {number | undefined} */
 let pendingTimer;
@@ -2121,7 +2157,7 @@ async function refreshTools() {
 }
 
 /**
- * One pill for all three tools: a lit segment per active tool, coloured by
+ * One pill for all three tools: a lit dot per active tool, coloured by
  * how many are live, plus the measured total. Details live in the panel.
  */
 function renderTools() {
@@ -2130,8 +2166,8 @@ function renderTools() {
   ui.power.dataset.level = active.length === app.tools.length ? 'all'
     : pending && active.length + 1 === app.tools.length ? 'starting' : active.length ? 'some' : 'none';
   ui.powerSegs.innerHTML = app.tools.map((t) =>
-    `<span class="seg ${t.on ? 'is-on' : t.pending ? 'is-pending' : ''}">${SEGMENT_LABELS[t.id] ?? escapeHtml(t.name)}</span>`).join('');
-  ui.power.title = app.tools.map((t) =>
+    `<i class="seg ${t.on ? 'is-on' : t.pending ? 'is-pending' : ''}"></i>`).join('');
+  ui.power.title = 'Tokens saved by the token savers\n' + app.tools.map((t) =>
     `${t.on ? '●' : '○'} ${t.name}${TOOL_PURPOSE[t.id] ? ` (${TOOL_PURPOSE[t.id]})` : ''}: ${t.on ? 'active' : t.pending ? 'starting' : 'off'}`).join('\n') + '\nClick for details';
   // A starting proxy settles within seconds; re-check soon rather than in 30 s.
   window.clearTimeout(pendingTimer);
@@ -2165,6 +2201,18 @@ function renderPowerList() {
       <p>${escapeHtml(t.detail)}${s ? `. ${escapeHtml(s.basis)}` : ''}</p>
     </li>`;
   }).join('');
+}
+
+/**
+ * The bar never spills over: when it would, the names on the new-terminal
+ * buttons and the wordmark go first, then the saved-tokens number.
+ */
+function fitBar() {
+  ui.bar.classList.remove('is-tight', 'is-tighter');
+  for (const level of ['is-tight', 'is-tighter']) {
+    if (ui.bar.scrollWidth <= ui.bar.clientWidth) break;
+    ui.bar.classList.add(level);
+  }
 }
 
 function renderFolder() {
@@ -2323,7 +2371,7 @@ function togglePower(open = ui.powerPanel.hidden === true) {
 async function refreshSavings() {
   app.savings = await hydra.savings();
   const total = app.savings.reduce((sum, r) => sum + (r.saved ?? 0), 0);
-  ui.powerTotal.textContent = `${compact(total)} tokens saved`;
+  ui.powerTotal.textContent = `${compact(total)} saved`;
   renderPowerList();
 }
 

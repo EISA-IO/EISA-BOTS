@@ -15,8 +15,10 @@
 
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { onAnotherComputer } from './computer.js';
+import { readLinkList, refreshLinkList, restoreLinks } from './links.js';
 import { AGENTS_DIR, CLAUDE_DIR, CODEX_DIR, DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, HEADROOM_VENV, HYDRA_ROOT, IS_WIN, LITE_STATE_FILE, MEDIA_VENV, UV_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
 
 const ROOT_FILE = path.join(DATA_DIR, 'eisa-bots-root.txt');
@@ -35,10 +37,11 @@ export function psQuote(s) {
 /**
  * Rewrites absolute paths left by a previous location. Never throws: a
  * failed repair only costs the tool that needed it, not app start-up.
- * @returns {{ from: string, files: number } | undefined}  What was repaired, if anything.
+ * @returns {{ from: string, files: number, seconds: number } | undefined}  What was repaired, if anything.
  */
 export function repairMovedFolder() {
-  restoreLinks();
+  const began = Date.now();
+  mendLinks();
   try {
     const previous = previousRoot();
     let files = 0;
@@ -64,57 +67,40 @@ export function repairMovedFolder() {
     if (!previous || !samePath(previous, HYDRA_ROOT) || readText(ROOT_FILE)?.trim() !== HYDRA_ROOT) {
       writeFileSync(ROOT_FILE, `${HYDRA_ROOT}\n`);
     }
-    return previous && !samePath(previous, HYDRA_ROOT) ? { from: previous, files } : undefined;
+    return previous && !samePath(previous, HYDRA_ROOT) ? { from: previous, files, seconds: Math.round((Date.now() - began) / 1000) } : undefined;
   } catch {
     return undefined;
   }
 }
 
+/** What the last start's link repair did, for the log. @type {{ made: number, failed: number } | undefined} */
+export let mendedLinks;
+
 /**
- * First start of a portable package (portable.mjs): a zip cannot hold Windows
- * links, so the package lists them in data/eisa-bots-links.json and they are
- * made again here: pnpm's package links in runtime\hermes-agent, uv's Python
- * junctions, the Hugging Face cache's snapshot links. The list is removed once
- * every link is in place; until then each start tries the missing ones again.
+ * Makes again the links a copy lost (links.js): Explorer's copy and paste
+ * leaves an empty folder where a folder link was, a zip holds none, and a
+ * junction of a moved folder still leads into the old place. They are listed
+ * in data/eisa-bots-links.json. Runs on every start: it costs one look at
+ * each listed link. A link that is simply gone is made again only where the
+ * folder is new (another place, another computer, or no record of either):
+ * where it stayed, a tool removed that link on purpose.
  */
-function restoreLinks() {
+function mendLinks() {
   try {
-    const listed = readText(LINKS_FILE);
-    if (!listed) return;
-    let failed = 0;
-    for (const { link, target, dir, rooted } of JSON.parse(listed)) {
-      const at = path.join(HYDRA_ROOT, link);
-      const to = rooted ? path.join(HYDRA_ROOT, target) : path.resolve(path.dirname(at), target);
-      try {
-        // Already there, or its folder or its target did not come along: nothing to make.
-        if (lstatSync(at, { throwIfNoEntry: false }) || !existsSync(path.dirname(at)) || !existsSync(to)) continue;
-        if (rooted) symlinkSync(to, at, 'junction');
-        else makeLink(target, to, at, dir);
-      } catch {
-        failed++;
-      }
-    }
-    if (!failed) rmSync(LINKS_FILE, { force: true });
+    const previous = previousRoot();
+    const elsewhere = !previous || !samePath(previous, HYDRA_ROOT) || onAnotherComputer();
+    const result = restoreLinks(HYDRA_ROOT, readLinkList(LINKS_FILE), elsewhere);
+    if (result.made || result.failed) mendedLinks = result;
   } catch {
-    // An unreadable list restores nothing; the tools that needed a link say so themselves.
+    // The tools that needed a link say so themselves.
   }
 }
 
 /**
- * A relative link, as it was. Windows lets only an administrator (or Developer
- * Mode) make one, so without that right a folder becomes a junction and a file
- * a copy.
- * @param {string} target  As the link stored it. @param {string} to  The same, resolved.
- * @param {string} at @param {boolean} dir
+ * Brings the list of links up to date, in the background, so a copy made of
+ * this folder later can be mended. @returns {Promise<number>} How many links there are.
  */
-function makeLink(target, to, at, dir) {
-  try {
-    symlinkSync(target, at, dir ? 'dir' : 'file');
-  } catch {
-    if (dir) symlinkSync(to, at, 'junction');
-    else copyFileSync(to, at);
-  }
-}
+export const keepLinkList = () => refreshLinkList(HYDRA_ROOT, LINKS_FILE);
 
 /**
  * Hermes' install key for a checkout path, as Python computes it:
@@ -168,7 +154,7 @@ function repointShortcut() {
  * the record, so chat panes never connect. Nothing runs from the new folder
  * yet, so they are only removed; the next gateway writes fresh ones.
  */
-function dropGatewayRecords() {
+export function dropGatewayRecords() {
   const homes = [HERMES_HOME, ...list(path.join(HERMES_HOME, 'profiles')).map((p) => path.join(HERMES_HOME, 'profiles', p))];
   for (const home of homes) {
     for (const name of ['gateway_state.json', 'gateway.pid', 'gateway.lock']) {
@@ -255,7 +241,10 @@ const SCAN_ROOTS = ['.claude', '.codex', '.agents', '.config', '.local', 'bin', 
 /** Never config: history, caches, package trees, browsers. */
 const SCAN_SKIP = new Set(['node_modules', '.git', '__pycache__', 'projects', 'file-history', 'shell-snapshots', 'backups',
   'sessions', 'logs', 'cache', 'audio_cache', 'image_cache', 'appdata', 'site-packages', 'lib', 'include', 'ms-playwright',
-  'installs', 'chroma', 'telemetry']);
+  'installs', 'chroma', 'telemetry',
+  // Plugin marketplaces are git checkouts of other people's sources (15,000 files): nothing in them names this folder,
+  // and on a fresh copy the virus scanner checks every file the scan opens.
+  'marketplaces']);
 
 /**
  * Every small text file under the config folders that still names the old

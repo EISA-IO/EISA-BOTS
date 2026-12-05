@@ -9,15 +9,16 @@ import path from 'node:path';
 import { existsSync, statSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { APP_DIR, CLAUDE_DIR, DATA_DIR, IS_WIN } from './paths.js';
-import { repairMovedFolder } from './relocate.js';
+import { dropGatewayRecords, keepLinkList, mendedLinks, repairMovedFolder } from './relocate.js';
+import { arrival, arrivalTold, arriveOnComputer, channelLabel, copiedLogins, forgetCopiedLogins, pausedMessaging, resumeMessaging } from './computer.js';
 import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGatewayDetached, stopGateway, takeGatewayRequest } from './elevation.js';
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import {
-  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModels, setOpenRouterKey, syncBotKeys, tuneForModel,
+  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModel, openRouterModels, setOpenRouterKey, syncBotKeys, tuneForModel,
 } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
-import { readLiteState, writeLiteState } from './settings.js';
+import { DEFAULT_OPENROUTER_MODEL, OPENROUTER_PREFIX, readLiteState, writeLiteState } from './settings.js';
 import { listSkills } from './skills.js';
 import { codexOnOpenAI, ensureHeadroom, setHeadroom, stopHeadroom, toolSavings, toolStatus } from './tools.js';
 import {
@@ -93,7 +94,26 @@ let quitting = false;
 // another drive or PC still has the old location written into its venvs,
 // Hermes' install and the saved folders.
 const moved = primary ? repairMovedFolder() : undefined;
-if (moved) log(`folder moved from ${moved.from}: rewrote ${moved.files} files`);
+if (moved) log(`folder moved from ${moved.from}: rewrote ${moved.files} files in ${moved.seconds} s`);
+// A copy of the folder on another computer: its Telegram and WhatsApp channels are switched off here before anything starts (computer.js).
+const arrived = primary ? arriveOnComputer() : undefined;
+if (arrived) {
+  log(`new computer: this folder last ran on ${arrived.from}; switched off here: ${arrived.paused.join(', ') || 'nothing'}`);
+  // The other computer's gateway records name its processes; a folder that kept its path was not cleared of them above.
+  if (!moved) dropGatewayRecords();
+}
+if (mendedLinks) log(`links: made ${mendedLinks.made} again that a copy of the folder had lost${mendedLinks.failed ? `, ${mendedLinks.failed} failed` : ''}`);
+// Once the window is up and the first panes have started: note the folder's links, so the next copy of it can be mended.
+if (primary) {
+  let listed = -1;
+  const noteLinks = () => void keepLinkList().then((count) => {
+    if (count !== listed) log(`links: ${count} listed`);
+    listed = count;
+  }, (error) => log(`links: list not written ${describe(error)}`));
+  setTimeout(noteLinks, 45_000).unref();
+  // Tools make links while the app runs (a package install, a plugin): the list follows.
+  setInterval(noteLinks, 30 * 60_000).unref();
+}
 // Bots made before the key was set, or by Hermes itself, get it too.
 if (primary) {
   try {
@@ -371,6 +391,70 @@ async function showDashboard() {
   void dashboard.loadURL(url);
 }
 
+/**
+ * Switches messaging back on for one tool, on this computer. A running
+ * OpenClaw gateway is started again so it connects the channels.
+ * @param {string} [tool]
+ */
+async function resumeMessagingHere(tool) {
+  const resumed = resumeMessaging(tool);
+  if (resumed.length) log(`messaging: switched on again on this computer: ${resumed.join(', ')}`);
+  if (resumed.some((item) => item.startsWith('openclaw:')) && (await openclawStatus()).running) {
+    await stopOpenclawGateway();
+    await ensureOpenclawGateway(baseEnvironment());
+  }
+  return resumed.map(channelLabel);
+}
+
+/**
+ * First start on another computer: says what a copy must not share with the
+ * computer it came from, and asks. Shown once.
+ */
+async function tellArrival() {
+  const info = arrival();
+  if (!info || !win || win.isDestroyed()) return;
+  try {
+    const logins = copiedLogins();
+    if (logins.length) {
+      const both = logins.join(' and ');
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'Eisa Bots',
+        message: `This copy of Eisa Bots last ran on another computer (${info.from}).`,
+        detail: `It carries that computer's ${both} sign-in. A sign-in used by two computers does not last: each time one of them renews it, the other is signed out.\n\n`
+          + `Sign in again here: this computer gets a sign-in of its own, and ${info.from} keeps its own. You sign in the first time you open ${logins[0]} here.\n\n`
+          + `Keep the copied sign-in: right when ${info.from} no longer uses Eisa Bots.`,
+        buttons: ['Sign in again here', 'Keep the copied sign-in'],
+        // Enter and Esc keep the sign-in: removing one is never the accident.
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      });
+      if (response === 0) log(`new computer: removed the copied sign-ins (${forgetCopiedLogins().join(', ')})`);
+      else log('new computer: the copied sign-ins are kept');
+    }
+    if (info.paused.length && win && !win.isDestroyed()) {
+      const { response } = await dialog.showMessageBox(win, {
+        type: 'question',
+        title: 'Eisa Bots',
+        message: 'Telegram and WhatsApp are switched off on this computer.',
+        detail: `This copy came with: ${info.paused.map(channelLabel).join(', ')}. They are still connected on ${info.from}. Two computers on one bot, or on one WhatsApp link, take each other's messages.\n\n`
+          + `Leave them on ${info.from}: nothing changes there. Here you can connect another bot, or link WhatsApp again, with Connect Telegram and Connect WhatsApp.\n\n`
+          + `Move them to this computer: they answer from here from now on. Stop Eisa Bots on ${info.from} first, or switch them off there.\n\n`
+          + 'You can change this later: Resume messaging here, in the Hermes and OpenClaw panels.',
+        buttons: [`Leave them on ${info.from}`, 'Move them to this computer'],
+        defaultId: 0,
+        cancelId: 0,
+        noLink: true,
+      });
+      if (response === 1) await resumeMessagingHere();
+    }
+    arrivalTold();
+  } catch (error) {
+    log(`new computer: could not ask ${describe(error)}`);
+  }
+}
+
 /** Hermes model writes in flight, in order. @type {Promise<unknown>} */
 let modelWrites = Promise.resolve();
 
@@ -381,6 +465,7 @@ function registerIpc() {
     hermes: await hermesStatus(),
     state,
     maxTerminals: MAX_TERMINALS,
+    openRouterDefault: DEFAULT_OPENROUTER_MODEL,
     version: app.getVersion(),
     // Terminals still running from before a window reload, with the layout
     // this run last saved, so the page can take them back over.
@@ -524,12 +609,14 @@ function registerIpc() {
     const local = await localModel(agent, mode, profile, model);
     // Headroom carries Codex to OpenAI; a local model needs no proxy. Claude is never routed:
     // it refuses Remote Control behind any proxy address (agents.js).
-    const routed = !local && agent === 'codex' && codexOnOpenAI();
+    // "openrouter:<id>" for a Claude or Codex terminal: that OpenRouter model, on the key saved in the Hermes panel.
+    const openrouter = !local && (agent === 'claude' || agent === 'codex') && model?.startsWith(OPENROUTER_PREFIX) ? openRouterModel(model) : undefined;
+    const routed = !local && !openrouter && agent === 'codex' && codexOnOpenAI();
     const headroomUrl = routed ? await ensureHeadroom() : undefined;
     const spec = await launchSpec(
       { agent, mode, profile, model, session: sessionId, resume },
       folder,
-      { headroomUrl, hermesModel: state.hermesModel, local },
+      { headroomUrl, hermesModel: state.hermesModel, local, openrouter },
     );
     const id = host.spawn(spec, folder, clampCols(request.cols), clampRows(request.rows));
     /** @type {import('./workspace.js').SavedLaunch} */
@@ -650,6 +737,8 @@ function registerIpc() {
       case 'whatsapp': return startWhatsapp(request, baseEnvironment());
       case 'whatsapp-state': return whatsappState();
       case 'whatsapp-cancel': return cancelWhatsapp();
+      case 'paused': return pausedMessaging();
+      case 'resume': return resumeMessagingHere(request?.target === 'hermes' ? 'hermes' : 'openclaw');
       case 'whatsapp-info': return { installed: whatsappInstalled(request.target === 'hermes' ? 'hermes' : 'openclaw'), linked: whatsappLinked(request.target === 'hermes' ? 'hermes' : 'openclaw') };
       default: throw new Error(`Unknown messaging request: ${op}`);
     }
@@ -756,6 +845,7 @@ app.whenReady().then(() => {
   serveAppProtocol();
   registerIpc();
   createWindow();
+  win?.webContents.once('did-finish-load', () => void tellArrival());
   void ensureHeadroom();
   scheduleCleaning();
   // The gateway is what receives messages from connected channels and runs automations: the user can have it start with the app.

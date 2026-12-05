@@ -8,8 +8,15 @@
 import { closeSync, fsyncSync, openSync, readFileSync, writeFileSync, renameSync, statSync } from 'node:fs';
 import { SETTINGS_FILE, LITE_STATE_FILE, LEGACY_STATE_FILE, HYDRA_ROOT } from './paths.js';
 
-/** OpenRouter model every new Hermes terminal starts on until the user picks another. */
-export const DEFAULT_HERMES_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+/**
+ * The OpenRouter model every tool starts with until the user picks another:
+ * new Hermes terminals, OpenClaw when it is set up, and the OpenRouter choice
+ * offered first for a Claude or Codex terminal.
+ */
+export const DEFAULT_OPENROUTER_MODEL = 'deepseek/deepseek-v4.1-flash-1017';
+export const DEFAULT_HERMES_MODEL = DEFAULT_OPENROUTER_MODEL;
+/** A Claude or Codex terminal's model "openrouter:<model id>" runs it on that OpenRouter model. */
+export const OPENROUTER_PREFIX = 'openrouter:';
 
 /** @returns {Map<string, string>} */
 export function readHydraSettings() {

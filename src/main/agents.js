@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import {
   CLAUDE_DIR, CLAUDE_EXE, CODEX_DIR, CODEX_EXE, DATA_DIR, HYDRA_ROOT, IS_WIN, MEDIA_VENV_BIN, PATH_PREPEND, RUNTIME_DIR, UV_DIR,
 } from './paths.js';
-import { readHydraSettings } from './settings.js';
+import { DEFAULT_OPENROUTER_MODEL, OPENROUTER_PREFIX, readHydraSettings } from './settings.js';
 import { psQuote } from './relocate.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
 import { OLLAMA_PREFIX, localModelChoices } from './ollama.js';
@@ -165,9 +165,11 @@ export function listAgents(hermesModel) {
   const settings = readHydraSettings();
   // Local Ollama models, as "ollama:<name>", after each agent's own.
   const local = localModelChoices();
+  // The default OpenRouter model, as "openrouter:<id>"; the page adds the rest of OpenRouter's catalogue.
+  const cloud = [{ id: OPENROUTER_PREFIX + DEFAULT_OPENROUTER_MODEL, label: `OpenRouter · ${DEFAULT_OPENROUTER_MODEL}` }];
   return [
-    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings), models: [...CLAUDE_MODELS, ...local] },
-    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: [...codexModels(), ...local] },
+    { id: 'claude', label: 'Claude Code', glyph: 'C', icon: '/icons/claude.png', available: existsSync(CLAUDE_EXE), model: claudeModel(settings), models: [...CLAUDE_MODELS, ...cloud, ...local] },
+    { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: [...codexModels(), ...cloud, ...local] },
     // Hermes' OpenRouter choices are fetched by the page; only the local ones come from here.
     { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel, models: local },
     { id: 'openclaw', label: 'OpenClaw', glyph: 'O', icon: '/icons/openclaw.png', available: openclawInstalled() },
@@ -178,8 +180,9 @@ export function listAgents(hermesModel) {
 /**
  * @param {SpawnRequest} request
  * @param {string} folder
- * @param {{ headroomUrl?: string, hermesModel: string, local?: import('./ollama.js').PreparedModel }} options
+ * @param {{ headroomUrl?: string, hermesModel: string, local?: import('./ollama.js').PreparedModel, openrouter?: import('./hermes.js').CloudModel }} options
  *   local: run on this local Ollama model (ollama.js prepareModel) instead of the agent's cloud model.
+ *   openrouter: run Claude or Codex on this OpenRouter model (hermes.js openRouterModel) instead.
  * @returns {Promise<LaunchSpec>}
  */
 export async function launchSpec(request, folder, options) {
@@ -188,12 +191,13 @@ export async function launchSpec(request, folder, options) {
   const env = baseEnvironment();
   const perm = settings.get('perm') ?? '';
   const local = options.local;
+  const cloud = options.openrouter;
   /** @type {string[]} */
   const args = [];
 
   switch (agentId) {
     case 'claude': {
-      const model = local ? local.model : request.model ?? claudeModel(settings);
+      const model = local ? local.model : cloud ? cloud.model : request.model ?? claudeModel(settings);
       if (model) args.push('--model', model);
       const effort = settings.get('claudeEffort');
       // A local model takes the Ollama panel's thinking level; "off" is carried by the address (ollama.js).
@@ -204,6 +208,9 @@ export async function launchSpec(request, folder, options) {
         Object.assign(env, claudeOllamaEnvironment(local));
         // A local model runs without RTK and Caveman (plain.js).
         args.push(...claudePlainArgs());
+      } else if (cloud) {
+        // OpenRouter serves the Anthropic Messages API itself. Claude's own sign-in is not used.
+        Object.assign(env, claudeOpenRouterEnvironment(cloud));
       } else {
         // Claude goes straight to Anthropic, never through Headroom: Remote Control (claude.ai/code and
         // the Claude phone app drive this terminal) is refused behind any proxy address, and the user
@@ -242,6 +249,20 @@ export async function launchSpec(request, folder, options) {
           '--model', local.model,
           '-c', `model_reasoning_effort="${local.effort}"`,
         );
+      } else if (cloud) {
+        // OpenRouter as a provider of its own, on the key saved in the Hermes panel. The catalog
+        // tells Codex the model's context window, as for a local model.
+        args.push(
+          '-c', 'model_provider="eisa-openrouter"',
+          '-c', 'model_providers.eisa-openrouter.name="OpenRouter"',
+          '-c', 'model_providers.eisa-openrouter.base_url="https://openrouter.ai/api/v1"',
+          '-c', 'model_providers.eisa-openrouter.env_key="OPENROUTER_API_KEY"',
+          '-c', 'model_providers.eisa-openrouter.wire_api="responses"',
+          '-c', `model_catalog_json=${JSON.stringify(cloud.catalog)}`,
+          '--model', cloud.model,
+        );
+        env.OPENROUTER_API_KEY = cloud.key;
+        if (effort) args.push('-c', `model_reasoning_effort="${effort.toLowerCase()}"`);
       } else {
         if ((settings.get('codexProvider') ?? 'openai') === 'openai') {
           args.push('-c', 'model_provider="openai"');
@@ -320,6 +341,26 @@ function claudeOllamaEnvironment(local) {
     CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY: '1',
     CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST: '1',
     CLAUDE_CODE_TOTAL_TOKENS_REMINDER: 'off',
+  };
+}
+
+/**
+ * Claude Code on an OpenRouter model. The address has no /v1: Claude adds it.
+ * An empty ANTHROPIC_API_KEY keeps Claude from sending a key of the user's own
+ * to OpenRouter.
+ * @param {import('./hermes.js').CloudModel} cloud
+ * @returns {Record<string, string>}
+ */
+function claudeOpenRouterEnvironment(cloud) {
+  return {
+    ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+    ANTHROPIC_AUTH_TOKEN: cloud.key,
+    ANTHROPIC_API_KEY: '',
+    ANTHROPIC_DEFAULT_HAIKU_MODEL: cloud.model,
+    ANTHROPIC_DEFAULT_SONNET_MODEL: cloud.model,
+    ANTHROPIC_DEFAULT_OPUS_MODEL: cloud.model,
+    CLAUDE_CODE_SUBAGENT_MODEL: cloud.model,
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(cloud.context),
   };
 }
 

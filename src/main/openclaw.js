@@ -18,10 +18,10 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR, IS_WIN, OPENCLAW_ENTRY, OPENCLAW_HOME, OPENCLAW_NODE, RUNTIME_DIR, SECRETS_FILE } from './paths.js';
-import { readHydraSettings, writeHydraSetting } from './settings.js';
+import { DEFAULT_OPENROUTER_MODEL, readHydraSettings, writeHydraSetting } from './settings.js';
 import { describe, log } from './crashlog.js';
 import { listenerInside, listenerPid } from './ports.js';
-import { OLLAMA_PREFIX, localModelChoices, prepareModel } from './ollama.js';
+import { OLLAMA_PREFIX, configuredPort, ensureOllama, localModelChoices, prepareModel } from './ollama.js';
 
 const run = promisify(execFile);
 
@@ -238,8 +238,9 @@ export function ensureOpenclawShim() {
 /**
  * First-time setup, without a single prompt: a local gateway on Eisa's port
  * with a token of its own, a workspace in data/openclaw, no service installed,
- * no channel, no model yet (the panel sets one). The user asks for this with
- * the Set up button, which says what an OpenClaw agent may do.
+ * no channel, and the default OpenRouter model (it answers once a key is
+ * saved in the Hermes panel; the panel changes the model). The user asks for
+ * this with the Set up button, which says what an OpenClaw agent may do.
  * @param {Record<string, string>} shared
  */
 export async function setupOpenclaw(shared) {
@@ -253,7 +254,7 @@ export async function setupOpenclaw(shared) {
     throw new Error(`OpenClaw setup failed: ${said(error)}`);
   }
   // OpenClaw's own daily update check is a second updater beside Eisa's pinned version.
-  await patchConfig({ update: { checkOnStart: false } }, shared);
+  await patchConfig({ update: { checkOnStart: false }, agents: { defaults: { model: { primary: `openrouter/${DEFAULT_OPENROUTER_MODEL}` } } } }, shared);
   log('openclaw: set up (local gateway, token auth, no service installed)');
 }
 
@@ -437,7 +438,20 @@ async function useLocalModel(id, shared, force = false) {
 export async function readyOpenclawModel(shared) {
   const local = readHydraSettings().get('openclawModel') ?? '';
   // Only while OpenClaw still uses it: the user may have picked another model in OpenClaw itself.
-  if (local.startsWith(OLLAMA_PREFIX) && currentModel().startsWith('ollama/')) await useLocalModel(local, shared);
+  if (!currentModel().startsWith('ollama/')) return;
+  if (local.startsWith(OLLAMA_PREFIX)) {
+    await useLocalModel(local, shared);
+    return;
+  }
+  // A local model set in OpenClaw itself, or a folder whose settings file did not come along: when the config names
+  // Eisa's own server, that server has to be running, or every message waits for nothing.
+  let port = 0;
+  try {
+    port = Number(new URL(readConfig()?.models?.providers?.ollama?.baseUrl ?? '').port);
+  } catch {
+    // No address written: not ours to start.
+  }
+  if (port === configuredPort()) await ensureOllama(shared);
 }
 
 // ---------------------------------------------------------------- gateway

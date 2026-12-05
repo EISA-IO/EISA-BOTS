@@ -199,6 +199,8 @@ export interface InitPayload {
   hermes: HermesStatus;
   state: LiteState;
   maxTerminals: number;
+  /** The OpenRouter model offered first everywhere a model is picked. */
+  openRouterDefault: string;
   /** The app version (package.json), shown in the top bar. */
   version: string;
   /** Terminals still running from before this page loaded (the window was reloaded after a crash). */

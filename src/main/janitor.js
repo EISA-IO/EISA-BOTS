@@ -51,6 +51,7 @@ const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
 const KEEP_PARTIAL_DAYS = 7;
 const KEEP_OPENCLAW_LOG_DAYS = 7;
 const KEEP_OPENCLAW_BACKUPS = 3;
+const KEEP_OPENCLAW_CAPTURE_DAYS = 1;
 
 /**
  * @typedef {object} Cleaned
@@ -100,7 +101,7 @@ export async function cleanLeftovers() {
   /** @type {Cleaned} */
   const total = { files: 0, bytes: 0 };
   if (readHydraSettings().get('autoclean') === '0') return total;
-  for (const step of [pruneUpdateBackups, pruneLfsStores, resetOldCaches]) {
+  for (const step of [pruneUpdateBackups, pruneLfsStores, resetOldCaches, pruneOpenclawCaptures]) {
     try {
       const done = await step();
       total.files += done.files;
@@ -347,6 +348,26 @@ function pruneOpenclaw() {
   const logs = files(path.join(OPENCLAW_HOME, 'tmp', 'openclaw')).filter((f) => /^openclaw-.*\.log$/.test(f.name) && f.mtimeMs < cutoff);
   const backups = files(OPENCLAW_BACKUPS).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(KEEP_OPENCLAW_BACKUPS);
   return remove([...logs, ...backups]);
+}
+
+/**
+ * Installing an OpenClaw plugin leaves its build folder behind in
+ * tmp/plugin-captures (WhatsApp: 66 MB, with file names long enough to stop a
+ * copy of the folder). Nothing reads it once the install is done.
+ */
+async function pruneOpenclawCaptures() {
+  /** @type {Cleaned} */
+  const done = { files: 0, bytes: 0 };
+  const cutoff = Date.now() - KEEP_OPENCLAW_CAPTURE_DAYS * DAY_MS;
+  for (const capture of dirs(path.join(OPENCLAW_HOME, 'tmp', 'plugin-captures'))) {
+    try {
+      if (statSync(capture).mtimeMs >= cutoff) continue;
+    } catch {
+      continue;
+    }
+    add(done, await removeTree(capture));
+  }
+  return done;
 }
 
 /**

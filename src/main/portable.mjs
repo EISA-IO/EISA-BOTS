@@ -25,8 +25,9 @@
 // files, so treat the zip like the accounts themselves.
 
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { LINK_TOPS, linksIn } from './links.js';
 import { DATA_DIR, HYDRA_ROOT, IS_MAC, IS_WIN, RUNTIME_DIR, SECRETS_FILE } from './paths.js';
 
 const dest = path.resolve(process.argv[2] ?? '');
@@ -109,40 +110,6 @@ function copyNamed(from, to, name) {
 }
 
 /**
- * Every link (symlink or junction) of this install whose folder went into the
- * package: robocopy /XJ left them out, and a zip could not hold them anyway.
- * @param {string} rel  A folder, relative to the root, present in the package.
- * @returns {{ link: string, target: string, dir: boolean, rooted: boolean }[]}
- *   `rooted`: the target was absolute (a junction) and is given from the root;
- *   otherwise it is the link's own relative target.
- */
-function linksIn(rel) {
-  /** @type {{ link: string, target: string, dir: boolean, rooted: boolean }[]} */
-  const found = [];
-  if (!existsSync(toStage(rel))) return found;
-  for (const entry of readdirSync(fromRoot(rel), { withFileTypes: true })) {
-    const at = path.join(rel, entry.name);
-    if (entry.isSymbolicLink()) {
-      try {
-        const target = readlinkSync(fromRoot(at));
-        const dir = statSync(fromRoot(at)).isDirectory(); // throws on a dangling link: not listed
-        if (!path.isAbsolute(target)) {
-          found.push({ link: at, target, dir, rooted: false });
-          continue;
-        }
-        const inside = path.relative(HYDRA_ROOT, target);
-        if (inside && !inside.startsWith('..') && !path.isAbsolute(inside)) found.push({ link: at, target: inside, dir, rooted: true });
-      } catch {
-        // Unreadable or dangling: nothing to make again.
-      }
-    } else if (entry.isDirectory()) {
-      found.push(...linksIn(at));
-    }
-  }
-  return found;
-}
-
-/**
  * Removes from the package what Windows cannot zip: a name holding a character of
  * the private-use block. That is how a Unix-style shell (Git Bash) stores " : * ? < > |,
  * so such a file comes from a mistyped path, and tar.exe crashes on it.
@@ -222,7 +189,8 @@ for (const dir of ['.agents', '.config', '.local', '.headroom', '.hyperframes', 
   'hf-cache', path.join('.cache', 'whisper')]) {
   copyDir(D(dir), toStage(path.join('data', dir)), [], ['*.log', '*.bak', '.DS_Store']);
 }
-for (const file of ['settings.txt', 'eisa-bots.json', 'eisa-bots-models.json', '.gitconfig', '.bundled-skills-installed', '.codex-caveman-installed']) {
+// eisa-bots-computer.json: which computer this is, so the package notices that it starts on another one (computer.js).
+for (const file of ['settings.txt', 'eisa-bots.json', 'eisa-bots-models.json', 'eisa-bots-computer.json', '.gitconfig', '.bundled-skills-installed', '.codex-caveman-installed']) {
   copyIfThere(D(file), toStage(path.join('data', file)));
 }
 // The OpenRouter key lives next to data/, not in it.
@@ -230,7 +198,8 @@ copyIfThere(SECRETS_FILE, toStage(path.relative(HYDRA_ROOT, SECRETS_FILE)));
 // The package must know where it came from, so relocate.js rewrites paths on its first start.
 writeFileSync(toStage('data/eisa-bots-root.txt'), `${HYDRA_ROOT}\n`);
 if (IS_WIN) {
-  const links = [...linksIn('runtime'), ...linksIn('data')];
+  // robocopy /XJ left the links out, and a zip could not hold them anyway: those whose folder went in are listed.
+  const links = LINK_TOPS.flatMap((top) => linksIn(HYDRA_ROOT, top, (rel) => existsSync(toStage(rel))));
   writeFileSync(toStage('data/eisa-bots-links.json'), JSON.stringify(links));
   console.log(`  ${links.length} links listed; the first start makes them again.`);
 }
@@ -253,7 +222,7 @@ writeFileSync(toStage('START HERE.txt'), [
   ...steps,
   '3. The first start fixes the folder paths for the new location (a few seconds).',
   IS_WIN
-    ? '4. You are signed in already (the logins are inside this folder: keep it private).'
+    ? '4. The logins of the computer it was made on are inside this folder (keep it private). The first start asks whether this computer should sign in by itself: say yes unless the other computer no longer uses Eisa Bots.'
     : '4. Codex and Hermes are signed in already (keep this folder private). Claude keeps its login in the Mac Keychain: sign in to Claude once.',
   '',
   'Nothing is installed on the computer; everything runs from this folder.',

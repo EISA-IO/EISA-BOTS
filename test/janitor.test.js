@@ -110,6 +110,19 @@ test('OpenClaw: a week of daily gateway logs, the newest three backups', () => {
   assert.ok(existsSync(at('data/openclaw/openclaw.json')));
 });
 
+test('OpenClaw: the build folder a plugin install leaves behind goes after a day; a running install and the plugin stay', async () => {
+  const captures = 'data/openclaw/tmp/plugin-captures';
+  put(`${captures}/old-install/captures/build/package-0/index.js`, 3, 400);
+  put(`${captures}/old-install/captures/build/package-0/deep/names.json`, 3, 100);
+  age(`${captures}/old-install`, 3);
+  put(`${captures}/running-install/captures/build/index.js`, 0, 400);
+  put('data/openclaw/npm/projects/openclaw-whatsapp-0a1b2c/package.json', 3, 50);
+  assert.deepEqual(await cleanLeftovers(), { files: 2, bytes: 500 });
+  assert.ok(!existsSync(at(`${captures}/old-install`)));
+  assert.ok(existsSync(at(`${captures}/running-install/captures/build/index.js`)));
+  assert.ok(existsSync(at('data/openclaw/npm/projects/openclaw-whatsapp-0a1b2c/package.json')));
+});
+
 test('autoclean=0 switches both passes off', async () => {
   put('data/eisa-bots-profile/crashes/reports/a.dmp', 3, 100);
   put('data/eisa-bots-profile/crashes/reports/b.dmp', 2, 100);

@@ -14,12 +14,13 @@
 // folder and travel with it.
 
 import { execFile, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { HERMES_DIR, HERMES_HOME, IS_WIN, OPENCLAW_HOME, RUNTIME_DIR } from './paths.js';
 import { describe, log } from './crashlog.js';
+import { connectedHere, pausedMessaging } from './computer.js';
 import { hermesCli } from './hermes.js';
 import { ensureOpenclawGateway, openclawCli, openclawSaid, patchOpenclawConfig } from './openclaw.js';
 
@@ -88,7 +89,7 @@ export async function connectTelegram(request, shared) {
     } catch (error) {
       throw new Error(`OpenClaw did not take the bot: ${openclawSaid(error)}`);
     }
-    await patchOpenclawConfig({ channels: { telegram: userId ? { dmPolicy: 'allowlist', allowFrom: [userId] } : { dmPolicy: 'pairing' } } }, shared, userId ? ['channels.telegram.allowFrom'] : []);
+    await patchOpenclawConfig({ channels: { telegram: userId ? { enabled: true, dmPolicy: 'allowlist', allowFrom: [userId] } : { enabled: true, dmPolicy: 'pairing' } } }, shared, userId ? ['channels.telegram.allowFrom'] : []);
   } else {
     await hermesSet('TELEGRAM_BOT_TOKEN', token, shared);
     if (userId) {
@@ -97,6 +98,7 @@ export async function connectTelegram(request, shared) {
       await hermesSet('TELEGRAM_HOME_CHANNEL', userId, shared);
     }
   }
+  connectedHere(target, 'telegram');
   log(`messaging: telegram bot @${bot.username} connected to ${target}${userId ? ' (one allowed user)' : ' (pairing by code)'}`);
   return { bot: bot.username, name: bot.name, pairing: !userId };
 }
@@ -190,6 +192,14 @@ export function startWhatsapp(request, shared) {
   const target = targetOf(request.target);
   const number = phoneDigits(request.number);
   cancelWhatsapp();
+  // A copy from another computer brought that computer's link, switched off here. Connecting here makes a link of
+  // this computer's own (the phone shows the two as separate devices), so the other computer keeps its own.
+  if (pausedMessaging().includes(`${target}:whatsapp`)) {
+    rmSync(target === 'hermes' ? HERMES_SESSION : path.join(OPENCLAW_HOME, 'credentials', 'whatsapp', 'default'), { recursive: true, force: true });
+    // With the link gone there is nothing left to resume, also when this attempt is given up.
+    connectedHere(target, 'whatsapp');
+    log(`messaging: dropped the WhatsApp link another computer's copy brought (${target})`);
+  }
   const mine = { target, state: /** @type {WhatsappState} */ ({ status: whatsappInstalled(target) ? 'starting' : 'installing' }), token: ++attempts, stop: /** @type {(() => void) | undefined} */ (undefined) };
   attempt = mine;
   const live = () => attempt === mine;
@@ -220,7 +230,7 @@ async function linkOpenclaw(number, shared, mine, live) {
   }
   if (!live()) return;
   mine.state = { status: 'starting' };
-  await patchOpenclawConfig({ channels: { whatsapp: number ? { dmPolicy: 'allowlist', allowFrom: [`+${number}`], selfChatMode: true } : { dmPolicy: 'pairing' } } }, shared, number ? ['channels.whatsapp.allowFrom'] : []);
+  await patchOpenclawConfig({ channels: { whatsapp: number ? { enabled: true, dmPolicy: 'allowlist', allowFrom: [`+${number}`], selfChatMode: true } : { enabled: true, dmPolicy: 'pairing' } } }, shared, number ? ['channels.whatsapp.allowFrom'] : []);
   const call = async (/** @type {string} */ method, /** @type {object} */ params, /** @type {number} */ timeout) => {
     const { stdout } = await openclawCli(['gateway', 'call', method, '--params', JSON.stringify(params), '--json', '--timeout', String(timeout)], shared, timeout + 30_000);
     return /** @type {{ qrDataUrl?: string, connected?: boolean, message?: string }} */ (JSON.parse(stdout.slice(stdout.indexOf('{'))));
@@ -238,13 +248,14 @@ async function linkOpenclaw(number, shared, mine, live) {
     if (!live() || stopped) return;
     if (!started.qrDataUrl) {
       // Linked already: OpenClaw says so instead of a code.
-      if (whatsappLinked('openclaw')) { mine.state = { status: 'connected', message: started.message }; return; }
+      if (whatsappLinked('openclaw')) { connectedHere('openclaw', 'whatsapp'); mine.state = { status: 'connected', message: started.message }; return; }
       throw new Error(started.message ?? 'OpenClaw gave no QR code.');
     }
     mine.state = { status: 'qr', image: started.qrDataUrl, message: started.message };
     const waited = await call('web.login.wait', { channel: 'whatsapp', timeoutMs: 55_000, currentQrDataUrl: started.qrDataUrl }, 90_000).catch(() => ({ connected: false, qrDataUrl: undefined, message: undefined }));
     if (!live() || stopped) return;
     if (waited.connected) {
+      connectedHere('openclaw', 'whatsapp');
       mine.state = { status: 'connected', message: waited.message };
       log('messaging: whatsapp linked to openclaw');
       return;
@@ -319,6 +330,7 @@ async function linkHermes(number, mode, shared, mine, live) {
   if (!connected || !whatsappLinked('hermes')) throw new Error(failure || (code === null ? 'No phone scanned the code in ten minutes. Press Connect again when the phone is at hand.' : `The WhatsApp bridge stopped (exit ${code}).`));
   await hermesSet('WHATSAPP_MODE', mode, shared);
   if (number) await hermesSet('WHATSAPP_ALLOWED_USERS', number, shared);
+  connectedHere('hermes', 'whatsapp');
   await hermesSet('WHATSAPP_ENABLED', 'true', shared);
   mine.state = { status: 'connected' };
   log(`messaging: whatsapp linked to hermes (${mode})`);

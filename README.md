@@ -44,11 +44,11 @@ settings in `data\settings.txt` apply unchanged.
 
 | Action | How |
 |---|---|
-| New terminal | click an agent chip, or `Ctrl+Shift+T` (default agent); the dialog names it and, for Claude, Codex and Hermes chat, picks its model (Default keeps the configured one) |
+| New terminal | click an agent in the **New** group of the top bar, or `Ctrl+Shift+T` (default agent); the dialog names it and, for Claude, Codex and Hermes chat, picks its model (Default keeps the configured one) |
 | Place a new terminal | drag an agent chip onto the edge of a pane |
 | Move / swap a terminal | drag its header onto another pane's edge / middle |
 | Resize | drag a gutter; double-click it to equalize; `Ctrl+Alt+Shift+Arrow` |
-| Layout presets | grid / columns / rows / focus buttons; `Ctrl+Shift+G` cycles |
+| Layout presets | grid / columns / rows / focus buttons (in the top bar once two terminals are open); `Ctrl+Shift+G` cycles |
 | Zoom one terminal | `Ctrl+Shift+Enter` or double-click its header |
 | Rename a terminal | double-click its title or `Ctrl+Shift+R`; empty name restores the automatic one |
 | Move focus | `Alt+1`..`Alt+8`, `Ctrl+Alt+Arrow`, or click the layout map |
@@ -58,6 +58,38 @@ settings in `data\settings.txt` apply unchanged.
 | Copy / paste | select + `Ctrl+C`, `Ctrl+V`, right-click; drop files to paste their paths |
 
 Panes glow red when an agent finishes work while you look elsewhere.
+
+The top bar holds, from the left: the working folder, the **New** group (one
+button per agent), the layout map and layout buttons (only while there are
+terminals to arrange), then the panels (**Hermes**, **Ollama**, **OpenClaw**,
+**Skills**; a dot says whether each is running), the tokens saved, and the
+command palette. When the window is too narrow for all of it, the agent names
+give way to their icons, then the saved number to its dots (`fitBar` in
+`renderer/app.js`): nothing is ever cut off.
+
+### Models
+
+Each tool runs on its maker's own model by default: Claude and Codex on their
+sign-ins, Hermes and OpenClaw on OpenRouter. One OpenRouter model is the
+default everywhere OpenRouter is used, `deepseek/deepseek-v4.1-flash-1017`
+(`DEFAULT_OPENROUTER_MODEL` in `main/settings.js`):
+
+- **Hermes** starts every new terminal on it until another is picked in the
+  Hermes panel.
+- **OpenClaw** is set to it by **Set up**, and it leads the OpenRouter list of
+  the panel's **Change…**.
+- **Claude** and **Codex**: the new-terminal dialog lists
+  **OpenRouter · deepseek/deepseek-v4.1-flash-1017** right after their own
+  models, then the rest of OpenRouter's tool-calling catalogue. Such a
+  terminal runs on that model with the OpenRouter key saved in the Hermes
+  panel; the tool's own sign-in is not used. Claude Code talks to OpenRouter's
+  Anthropic-style address (`ANTHROPIC_BASE_URL=https://openrouter.ai/api`),
+  Codex gets OpenRouter as a provider of its own on the command line
+  (`eisa-openrouter`, Responses API), and both are told the model's context
+  window, which neither knows for a model that is not its maker's. Remote
+  Control needs Claude's own sign-in, so its dialog lists no OpenRouter model.
+
+Local models are picked the same way (**Local · …** in the same list).
 
 ## Administrator
 
@@ -83,21 +115,92 @@ rights, and the folder should only be writable by you: on a shared PC, run
 
 ## Moving to another PC or drive
 
-Copy the whole Hydra folder (`Eisa-Bots/`, `runtime/`, `data/`,
-`secrets.json`) anywhere, to any drive or PC, and start `Eisa-Bots.cmd` or
-`Eisa Bots.lnk`. Nothing is installed on the PC: the Claude, Codex and Hermes
-logins, the skills, the venvs and the VC++ runtime (next to each bundled
-Python, `scripts/vc-runtime.mjs`) all travel inside the folder.
+Quit Eisa Bots, copy the whole folder (`Eisa-Bots/`, `runtime/`, `data/`,
+`secrets.json`, `Eisa-Bots.cmd`) to any drive or PC, and start
+`Eisa-Bots.cmd` there. Copy and paste in Explorer is enough. Nothing is
+installed on the PC and nothing is written outside the folder: the Claude,
+Codex and Hermes logins, the skills, the venvs, the local models and the VC++
+runtime (next to each bundled Python, `scripts/vc-runtime.mjs`) all travel
+inside it.
 
-On the first start from a new place, `src/main/relocate.js` rewrites the old
-location everywhere tools wrote it by absolute path: venv `pyvenv.cfg` files,
-Hermes' install (and its folder name, which Hermes derives from the checkout
-path), Claude's folder trust, Codex's config, the hook wrappers in
-`data/bin`, the saved working folder and terminals, and the root shortcut.
-Stale Hermes gateway records from the old place are removed. The last
-location is kept in `data/eisa-bots-root.txt`; the move is noted in
-`data/logs/eisa-bots.log`. Saved folders that do not exist on the new PC are
-dropped, and new terminals fall back to the Hydra folder.
+The first start in a new place does three things before anything is spawned:
+
+1. **Makes the folder's links again** (`src/main/links.js`). Tools keep links
+   in the folder: pnpm's package links in `runtime\hermes-agent`, uv's Python
+   junctions, OpenClaw's plugin links, the Hugging Face cache. Explorer's copy
+   and paste does not copy a folder link: it leaves an empty folder in its
+   place (measured: 1,898 of this install's 1,909 links), a zip holds none, and
+   a junction always names its target by full path. So the folder carries a
+   list of its own links, `data/eisa-bots-links.json`, brought up to date 45
+   seconds after every start and every half hour after, and each start makes
+   again whichever of them is an empty folder or leads out of the folder. One
+   that is simply gone is made again only where the folder is new (another
+   place, another computer): where it stayed, a tool removed it on purpose.
+   No link is ever made that leads out of the folder.
+2. **Rewrites the old location** (`src/main/relocate.js`) everywhere tools
+   wrote it by absolute path: venv `pyvenv.cfg` files, Hermes' install (and
+   its folder name, which Hermes derives from the checkout path), Claude's
+   folder trust and plugin lists, Codex's config, OpenClaw's config, the hook
+   wrappers in `data/bin`, the saved working folder and terminals, and the
+   root shortcut. Stale Hermes gateway records from the old place are removed.
+   The last location is kept in `data/eisa-bots-root.txt`. Saved folders that
+   do not exist on the new PC are dropped, and new terminals fall back to the
+   Eisa Bots folder.
+3. **Notices another computer** (`src/main/computer.js`; its name and, on
+   Windows, a hash of the id Windows gave the installation are kept in
+   `data/eisa-bots-computer.json`, so a renamed PC is not taken for a new
+   one) and keeps the copy from fighting the computer it came from:
+   - Telegram and WhatsApp connected with the Connect forms are switched off
+     in the copy (OpenClaw: `channels.<name>.enabled`; Hermes: the bot token
+     and the WhatsApp switch are commented out in its `.env`). Two computers
+     on one bot take each other's messages, and one WhatsApp link opened twice
+     is thrown out by WhatsApp. The window says so once and offers to move them
+     here; **Resume messaging here** in the Hermes and OpenClaw panels does the
+     same later. Connecting a bot here with a form ends the pause for that
+     channel, and linking WhatsApp here makes a link of this computer's own.
+   - The window asks about the copied Claude and Codex sign-ins. A sign-in
+     used by two computers does not last: each time one renews it, the other
+     is signed out. **Sign in again here** removes the copied sign-in from this
+     folder (the other computer keeps its own); **Keep the copied sign-in**,
+     which Enter and Esc choose, is right when the folder has moved for good.
+
+What was done is in `data/logs/eisa-bots.log` ("links: made … again", "folder
+moved from …", "new computer: …").
+
+Proven on Windows 11 with a real Explorer-style copy (the shell's copy engine)
+of the whole install to `…\Users\<name>\Desktop\Eisa-Bots`: 48 GB,
+338,170 files, 10 minutes on one SSD; every file arrived except four browser
+cache files that were in use. Two such copies were made. Started with the
+copy's own exe: the window was up 19 s after the double-click, 1,899 links were
+made again, 52 files were rewritten, and no config file named the old place
+afterwards. In the copy,
+Claude Code, Codex, Git, Node, Python, uv, RTK, Headroom, ffmpeg and OpenClaw
+ran from the copy's own folders, the shortcut pointed at the copy's exe,
+OpenClaw's gateway started (116 s the first time), the copied 31 GB local
+model answered in an OpenClaw chat, and Hermes' terminal UI opened.
+
+Worth knowing before a copy:
+
+- **Quit first.** A running app holds files open, and its half-written state
+  would travel.
+- **Windows 10 or 11, 64-bit, and an administrator account.** Local models
+  need an NVIDIA card with a current driver and enough memory for the model
+  (the default Qwen4 is 31 GB); without one, use cloud models.
+- **USB sticks:** exFAT or NTFS. FAT32 cannot hold a file over 4 GB, so the
+  local model does not fit.
+- **Keep the path short** (`D:\Eisa-Bots`). Some files are 236 characters
+  below the folder; Windows without long-path support stops at 260 in all.
+- **The first start in a new place is slower:** the virus scanner checks each
+  file the first time it is opened.
+- **The folder holds your accounts** in plain files: the sign-ins, the
+  OpenRouter key, the Telegram bot token and the WhatsApp link. Whoever has a
+  copy can use them.
+- Leaving the 31 GB model out is fine: skip `data\ollama\models` and
+  download it again from the Ollama panel.
+
+Not proven: a PC without `LongPathsEnabled`, a PC without a GPU, and a second
+physical computer (the copy ran on the same PC from another folder, with the
+record of another computer's name).
 
 ### Portable package (no bootstrap on the other PC)
 
@@ -110,7 +213,9 @@ On the other PC: unzip, start `Eisa-Bots.cmd`; `START HERE.txt` inside says
 the same. No `npm run bootstrap`, nothing installed.
 
 The zip holds working Claude, Codex, Hermes and OpenRouter logins in plain
-files: keep it on drives you control and never upload it.
+files: keep it on drives you control and never upload it. On the other PC
+the first start asks whether that PC should sign in by itself, and messaging
+connected with the Connect forms starts switched off there (see above).
 
 On macOS the same command packs `Eisa-Bots-mac/Eisa Bots.app` with rsync and
 zips it with `ditto` (symlinks and exec bits kept); it runs on Macs of the same
@@ -240,7 +345,7 @@ The **OpenClaw** panel (top bar):
 | | |
 |---|---|
 | Gateway | Start and Stop, and whether it starts with Eisa Bots |
-| Model | The model in use, and **Change…**: a local model from Eisa's Ollama (the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts), any OpenRouter model with the key saved in the Hermes panel, a `provider/model` typed by hand, or OpenClaw's guided sign-in for Anthropic, OpenAI, Google and others. A change applies to chats opened after it; the gateway keeps running (a key saved in the Hermes panel while it runs is read at its next start) |
+| Model | The model in use, and **Change…**: a local model from Eisa's Ollama (the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts), any OpenRouter model with the key saved in the Hermes panel (the default one, which **Set up** starts on, comes first), a `provider/model` typed by hand, or OpenClaw's guided sign-in for Anthropic, OpenAI, Google and others. A change applies to chats opened after it; the gateway keeps running (a key saved in the Hermes panel while it runs is read at its next start) |
 | Talk to it | **Chat**: OpenClaw's terminal UI in a pane, each pane on a conversation of its own. **Control UI**: OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, usage, logs and every setting |
 | Agents | The agents of this gateway, the default one first, each with a Chat button; a name and **Add** makes a new one with its own workspace, memory and sessions (`data\openclaw\workspace\<name>`) |
 | Messaging | **Connect Telegram** and **Connect WhatsApp** (the forms below), **Other channels** (OpenClaw's own wizard for Discord, Slack, Signal and the rest), **Status**, and a line that says which of the two are set up |
@@ -341,14 +446,15 @@ built-in tool does, its options, and how to start it. In short:
 
 ## Token savings
 
-The green "saved" button in the title bar adds up what the tools themselves
-measured: `rtk gain` (shell output filtered) and Headroom's `/stats-lifetime`
+The "saved" pill in the top bar (one dot per tool, lit when it is active;
+click it for the details) adds up what the tools themselves measured: `rtk gain` (shell output filtered) and Headroom's `/stats-lifetime`
 (read while its proxy runs). Caveman 5.x records output tokens but does not
 measure savings, so it is shown as "not measured" instead of guessed.
 
-Headroom is toggled from its chip. It writes `headroom=1|0` to
+Headroom is toggled in that panel. It writes `headroom=1|0` to
 `data\settings.txt` (shared with full Hydra), starts the proxy on port 8787
-and routes new Claude terminals through it. It costs roughly 150 MB of RAM.
+and routes new Codex terminals on OpenAI through it (Claude is never routed:
+Remote Control refuses a proxy address). It costs roughly 150 MB of RAM.
 
 ## Memory
 

@@ -110,7 +110,8 @@ const alive = (c) => Boolean(c) && c?.exitCode === null && c.signalCode === null
 const url = (p = port) => `http://127.0.0.1:${p}`;
 export const ollamaInstalled = () => existsSync(OLLAMA_EXE);
 
-function configuredPort() {
+/** The port of Eisa's own Ollama server. */
+export function configuredPort() {
   const value = Number(readHydraSettings().get('ollamaPort'));
   return Number.isInteger(value) && value > 1024 && value < 65536 ? value : DEFAULT_OLLAMA_PORT;
 }
@@ -816,30 +817,21 @@ async function ensureTwin(tag, context, all) {
 }
 
 /**
- * Codex only knows OpenAI's models. For any other it needs the context
- * window and abilities spelled out, in the format `ollama launch codex` writes.
- * @param {PreparedModel} prepared
- * @param {boolean} vision
- * @param {Set<string>} installed  Entries for models since deleted are dropped.
+ * One model as Codex's catalog describes it. Also used for an OpenRouter model (hermes.js).
+ * @param {{ model: string, context: number, effort: string, thinking: boolean, vision: boolean }} about
  */
-function writeCodexCatalog(prepared, vision, installed) {
-  let models = [];
-  try {
-    models = JSON.parse(readFileSync(CODEX_CATALOG, 'utf8')).models;
-  } catch {
-    // First local Codex terminal.
-  }
-  const entry = {
-    slug: prepared.model,
-    display_name: prepared.model,
-    context_window: prepared.context,
-    default_reasoning_level: prepared.effort,
+export function codexCatalogEntry({ model, context, effort, thinking, vision }) {
+  return {
+    slug: model,
+    display_name: model,
+    context_window: context,
+    default_reasoning_level: effort,
     default_verbosity: 'low',
     input_modalities: vision ? ['text', 'image'] : ['text'],
     shell_type: 'default',
     supported_reasoning_levels: [
       { effort: 'none', description: 'Turn thinking off' },
-      ...(prepared.thinking ? [
+      ...(thinking ? [
         { effort: 'low', description: 'Think briefly' },
         { effort: 'medium', description: 'Think a moderate amount' },
         { effort: 'high', description: 'Greater thinking depth for complex tasks' },
@@ -855,6 +847,23 @@ function writeCodexCatalog(prepared, vision, installed) {
     base_instructions: '',
     experimental_supported_tools: [],
   };
+}
+
+/**
+ * Codex only knows OpenAI's models. For any other it needs the context
+ * window and abilities spelled out, in the format `ollama launch codex` writes.
+ * @param {PreparedModel} prepared
+ * @param {boolean} vision
+ * @param {Set<string>} installed  Entries for models since deleted are dropped.
+ */
+function writeCodexCatalog(prepared, vision, installed) {
+  let models = [];
+  try {
+    models = JSON.parse(readFileSync(CODEX_CATALOG, 'utf8')).models;
+  } catch {
+    // First local Codex terminal.
+  }
+  const entry = codexCatalogEntry({ ...prepared, vision });
   const kept = (Array.isArray(models) ? models : []).filter((m) => m?.slug !== entry.slug && installed.has(m?.slug));
   const text = JSON.stringify({ models: [...kept, entry] }, null, 2);
   let current = '';

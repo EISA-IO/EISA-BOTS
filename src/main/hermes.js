@@ -17,8 +17,8 @@ import { promisify } from 'node:util';
 import {
   DATA_DIR, HERMES_DIR, HERMES_HOME, HERMES_TOOLS_DIR, IS_WIN, SECRETS_FILE,
 } from './paths.js';
-import { atomicWrite } from './settings.js';
-import { OLLAMA_PREFIX } from './ollama.js';
+import { OPENROUTER_PREFIX, atomicWrite } from './settings.js';
+import { OLLAMA_PREFIX, codexCatalogEntry } from './ollama.js';
 
 const run = promisify(execFile);
 
@@ -452,6 +452,47 @@ export async function openRouterModels() {
       return [];
     }
   }
+}
+
+/**
+ * @typedef {object} CloudModel  An OpenRouter model for a Claude or Codex terminal.
+ * @property {string} model    OpenRouter's id.
+ * @property {string} key      The saved OpenRouter key.
+ * @property {number} context  Context window in tokens.
+ * @property {string} catalog  The file that describes the model to Codex.
+ */
+
+/** Assumed for a model the saved catalogue does not list. */
+const UNKNOWN_CONTEXT = 128_000;
+const CODEX_OPENROUTER_CATALOG = path.join(DATA_DIR, 'eisa-bots-codex-openrouter.json');
+
+/**
+ * What a Claude or Codex terminal needs to run on an OpenRouter model: the
+ * saved key, and the model's context window. Neither tool knows the window of
+ * a model that is not its maker's own.
+ * @param {string} id  "openrouter:<model id>"
+ * @returns {CloudModel}
+ */
+export function openRouterModel(id) {
+  const key = readOpenRouterKey();
+  if (!key) throw new Error('No OpenRouter key yet: add it in the Hermes panel.');
+  const model = id.slice(OPENROUTER_PREFIX.length);
+  let context = 0;
+  try {
+    context = Number(JSON.parse(readFileSync(MODELS_CACHE, 'utf8')).find((/** @type {OpenRouterModel} */ m) => m.id === model)?.context) || 0;
+  } catch {
+    // The catalogue was never fetched on this computer.
+  }
+  context ||= UNKNOWN_CONTEXT;
+  const catalog = JSON.stringify({ models: [codexCatalogEntry({ model, context, effort: 'medium', thinking: true, vision: false })] }, null, 2);
+  let current = '';
+  try {
+    current = readFileSync(CODEX_OPENROUTER_CATALOG, 'utf8');
+  } catch {
+    // Written below.
+  }
+  if (catalog !== current) atomicWrite(CODEX_OPENROUTER_CATALOG, catalog);
+  return { model, key, context, catalog: CODEX_OPENROUTER_CATALOG };
 }
 
 // ---------------------------------------------------------------- key

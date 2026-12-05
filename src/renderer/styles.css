@@ -102,11 +102,6 @@ kbd {
 }
 .brand img { width: 22px; height: 22px; display: block; }
 .brand b { font-weight: 400; color: var(--accent); margin-left: 1px; }
-.brand .version {
-  margin-left: 2px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px;
-  font: 500 11px var(--mono); letter-spacing: 0; color: var(--muted);
-}
-.brand .version:empty { display: none; }
 
 .folder {
   display: flex;
@@ -123,7 +118,9 @@ kbd {
 .folder span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .folder:hover { color: var(--text); border-color: var(--faint); }
 
-.spawners { display: flex; gap: 4px; }
+/* New terminal: one framed group, so five buttons read as one control. */
+.spawners { display: flex; align-items: center; gap: 2px; height: 30px; padding: 0 3px; border: 1px solid var(--line); border-radius: 8px; }
+.spawn-label { padding: 0 4px 0 6px; font: 600 10px var(--mono); letter-spacing: 0.08em; text-transform: uppercase; color: var(--faint); }
 
 .chip {
   display: flex;
@@ -136,10 +133,12 @@ kbd {
   transition: background 0.12s, color 0.12s;
 }
 .chip:hover { background: var(--surface-2); color: var(--text); }
-@media (max-width: 1360px) {
-  .chip { font-size: 0; gap: 0; padding: 0 4px; }
-  .brand span { display: none; }
-}
+/* Not enough room (fitBar in app.js): names give way, then the saved-tokens number. */
+.bar.is-tight .chip { font-size: 0; gap: 0; padding: 0 4px; }
+.bar.is-tight .brand span, .bar.is-tight .spawn-label { display: none; }
+.bar.is-tighter .power-total { display: none; }
+.bar.is-tighter .power { padding-right: 9px; }
+.bar.is-tighter .folder { min-width: 30px; }
 .chip:active { cursor: grabbing; }
 
 .chip-glyph {
@@ -182,7 +181,8 @@ kbd {
 .minimap [data-status="attention"] { --dot: var(--attention); background: oklch(0.72 0.16 25 / 0.25); }
 .minimap [data-status="exited"] { --dot: var(--exited); }
 
-.presets { display: flex; gap: 2px; padding-left: 6px; border-left: 1px solid var(--line); }
+.presets { display: flex; gap: 2px; }
+.bar-group { display: flex; align-items: center; gap: 2px; }
 
 .icon-btn {
   display: flex;
@@ -508,14 +508,6 @@ kbd {
 /* A model download in flight: shown on the Ollama button at every window width. */
 .ol-progress { margin-left: 6px; padding: 0 5px; border-radius: 8px; font: 10px/16px var(--mono); color: var(--bg); background: var(--accent); }
 .ol-progress.is-warn { background: var(--muted); }
-.count {
-  padding: 0 5px;
-  border-radius: 8px;
-  font: 10px/16px var(--mono);
-  color: var(--bg);
-  background: var(--muted);
-}
-.skills-btn.is-active .count { background: var(--accent); }
 
 /* ------------------------------------------------------------ token savers */
 
@@ -527,7 +519,7 @@ kbd {
   align-items: center;
   gap: 8px;
   height: 26px;
-  padding: 0 10px 0 3px;
+  padding: 0 10px 0 9px;
   border: 1px solid oklch(from var(--state) l c h / 0.45);
   border-radius: 13px;
   background: oklch(from var(--state) l c h / 0.08);
@@ -539,17 +531,11 @@ kbd {
 .power[data-level="all"] { --state: var(--accent); }
 .power[data-level="some"] { --state: var(--busy); }
 .power:hover, .power.is-active { background: oklch(from var(--state) l c h / 0.18); }
-.power-segs { display: flex; gap: 2px; }
-.seg {
-  padding: 0 6px;
-  border-radius: 10px;
-  font: 600 10px/18px var(--mono);
-  letter-spacing: 0.04em;
-  color: var(--faint);
-  background: var(--bg);
-}
-.seg.is-on { color: var(--bg); background: var(--state); }
-.seg.is-pending { color: var(--accent); outline: 1px solid var(--accent); outline-offset: -1px; animation: pulse 1s ease-in-out infinite; }
+.power-segs { display: flex; gap: 3px; }
+/* One dot per token saver: lit when it is active. Names are in the tooltip and the panel. */
+.seg { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+.seg.is-on { background: var(--state); }
+.seg.is-pending { background: var(--accent); animation: pulse 1s ease-in-out infinite; }
 /* Everything else is on and the last one is booting: still reads as healthy. */
 .power[data-level="starting"] { --state: var(--accent); }
 .power-total { font-weight: 600; }
@@ -692,13 +678,10 @@ kbd {
 /* ------------------------------------------------------------ hermes */
 
 .hermes-btn { font: 500 12px var(--ui); padding: 0 8px; gap: 6px; }
-.hermes-btn .count { max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Buttons never squeeze into each other; the model name gives way first. */
+/* Buttons never squeeze into each other; the folder name gives way, down to a readable stub. */
 .bar > :not(.bar-fill, .folder) { flex-shrink: 0; }
-.folder { min-width: 0; }
-@media (max-width: 2100px) { #hermes-model-short { display: none; } }
+.folder { min-width: 96px; }
 .pal-none { padding: 10px 14px; color: var(--faint); font-size: 12.5px; }
-.hermes-btn.is-active .count { background: var(--accent); }
 .hermes-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--idle); }
 .hermes-dot.is-missing { background: var(--attention); animation: pulse 1.4s infinite; }
 
