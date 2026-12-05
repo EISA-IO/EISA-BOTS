@@ -138,6 +138,28 @@ in. A session that never got a message starts fresh. Evidence of crashes goes
 to `data\logs\eisa-bots.log` and minidumps to `data\eisa-bots-profile\crashes\`
 (never uploaded).
 
+## Staying small
+
+`data\` only ever grows unless something trims it. Most tools limit
+themselves (Claude Code deletes transcripts after 30 days, Hermes rotates its
+logs); `src/main/janitor.js` takes the rest, 20 seconds and 2 minutes after
+start and then once a day:
+
+| What | Rule |
+|---|---|
+| Crash dumps (35 MB each) | the newest one is kept |
+| Codex conversations | 30 days (`keepDays=<n>` in `data\settings.txt`; `0` keeps all), never one a terminal would resume |
+| Headroom and Ollama logs | rolled or emptied at 10 MB |
+| Caveman history | the newest half once it passes 2 MB |
+| Stopped model downloads | a week |
+| Update backups of Claude Code and Codex (`*.bak`, `claude-backup-*`) | a week |
+| Git LFS store of a plugin marketplace (a second copy of its large files) | removed once nothing wrote to it for a day; git fetches again what it needs |
+| npm and uv download caches | deleted a month after they were started |
+| What a Hermes update replaced | `hermes pm gc`, Hermes' own collector |
+
+What was removed is logged to `data\logs\eisa-bots.log` (`janitor: ...`).
+`autoclean=0` in `data\settings.txt` switches all of it off.
+
 ## Local models (Ollama)
 
 Eisa Bots carries its own Ollama (`runtime\ollama`, fetched by `npm run

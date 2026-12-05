@@ -12,19 +12,37 @@
 //   Ollama server log  every request, for as long as the server runs
 //   stopped downloads  Ollama keeps the fetched part of a model to resume it
 //
+// Four more are whole folders, some of them hundreds of MB, and are removed
+// by a second pass that never makes the window wait (cleanLeftovers):
+//
+//   update backups     the agent version an update replaced, kept to roll back
+//   Git LFS stores     a second copy of every large file of a plugin marketplace
+//   npm and uv caches  every package any terminal ever fetched
+//   Hermes leftovers   environments and tools an update replaced (`hermes pm gc`)
+//
 // Runs shortly after start and once a day after that. `autoclean=0` in
 // data/settings.txt switches it off; `keepDays=<n>` changes how long Codex
 // conversations are kept (default 30, the same as Claude Code).
 
+import { execFile } from 'node:child_process';
 import { closeSync, copyFileSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
+import { opendir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { CLAUDE_DIR, CODEX_DIR, DATA_DIR, IS_WIN, OLLAMA_MODELS_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
+import { promisify } from 'node:util';
+import { CLAUDE_DIR, CODEX_DIR, DATA_DIR, IS_WIN, OLLAMA_MODELS_DIR, RUNTIME_DIR, UV_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
 import { readHydraSettings } from './settings.js';
 import { OLLAMA_LOG } from './ollama.js';
+import { baseEnvironment } from './agents.js';
+import { hermesInstalled, hermesLaunch } from './hermes.js';
 import { describe, log } from './crashlog.js';
 
+const run = promisify(execFile);
 const DAY_MS = 86_400_000;
-const KEEP_CRASH_DUMPS = 3;
+const KEEP_CRASH_DUMPS = 1;
+const KEEP_BACKUP_DAYS = 7;
+const KEEP_CACHE_DAYS = 30;
+/** Written into a cache folder the first time it is seen: its age is the cache's age. */
+const CACHE_STAMP = '.eisa-cache-since';
 const DEFAULT_KEEP_DAYS = 30;
 const MAX_LOG_BYTES = 10 * 1024 * 1024;
 const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
@@ -67,18 +85,132 @@ export function cleanData() {
   return total;
 }
 
-/** Cleans a few seconds after start (never in the way of the window) and then daily. */
-export function scheduleCleaning() {
-  setTimeout(cleanData, 20_000).unref();
-  setInterval(cleanData, DAY_MS).unref();
+/**
+ * The second pass: whole folders, and Hermes' own collector. Asynchronous, so
+ * the window never waits for a large delete. Never throws.
+ * @returns {Promise<Cleaned>}
+ */
+export async function cleanLeftovers() {
+  /** @type {Cleaned} */
+  const total = { files: 0, bytes: 0 };
+  if (readHydraSettings().get('autoclean') === '0') return total;
+  for (const step of [pruneUpdateBackups, pruneLfsStores, resetOldCaches]) {
+    try {
+      const done = await step();
+      total.files += done.files;
+      total.bytes += done.bytes;
+    } catch (error) {
+      log(`janitor: step failed ${describe(error)}`);
+    }
+  }
+  if (total.files > 0) log(`janitor: removed ${total.files} leftover file(s), freed ${(total.bytes / 1048576).toFixed(1)} MB`);
+  await collectHermes();
+  return total;
 }
 
-/** Minidumps of native crashes: the newest few are enough to diagnose one. */
+/**
+ * Cleans a few seconds after start (never in the way of the window) and then
+ * daily. The second pass waits two minutes: it starts Hermes' collector, and
+ * the first minute belongs to the terminals being restored.
+ */
+export function scheduleCleaning() {
+  setTimeout(cleanData, 20_000).unref();
+  setTimeout(() => void cleanLeftovers(), 120_000).unref();
+  setInterval(() => {
+    cleanData();
+    void cleanLeftovers();
+  }, DAY_MS).unref();
+}
+
+/** Minidumps of native crashes: the newest one is enough to diagnose a crash that repeats. */
 function pruneCrashDumps() {
-  // Windows keeps them in reports/; macOS in completed/, pending/ and new/.
-  const crashes = path.join(DATA_DIR, 'eisa-bots-profile', 'crashes');
-  const dumps = ['reports', 'completed', 'pending', 'new'].flatMap((name) => files(path.join(crashes, name))).filter((f) => f.name.toLowerCase().endsWith('.dmp')).sort((a, b) => b.mtimeMs - a.mtimeMs);
+  // Windows keeps them in reports/; macOS in completed/, pending/ and new/. The helper window has a profile of its own.
+  const dumps = ['eisa-bots-profile', 'eisa-bots-helper-profile'].flatMap((profile) => ['reports', 'completed', 'pending', 'new']
+    .flatMap((name) => files(path.join(DATA_DIR, profile, 'crashes', name)))).filter((f) => f.name.toLowerCase().endsWith('.dmp')).sort((a, b) => b.mtimeMs - a.mtimeMs);
   return remove(dumps.slice(KEEP_CRASH_DUMPS));
+}
+
+/**
+ * An update of Claude Code or Codex keeps the version it replaced beside the
+ * new one (`<name>.bak`, `claude-backup-*`; Codex: 480 MB) so it can be rolled
+ * back. A week later nobody rolls back.
+ */
+async function pruneUpdateBackups() {
+  /** @type {Cleaned} */
+  const done = { files: 0, bytes: 0 };
+  const cutoff = Date.now() - KEEP_BACKUP_DAYS * DAY_MS;
+  for (const agent of dirs(path.join(RUNTIME_DIR, 'agents'))) {
+    for (const parent of [agent, path.join(agent, 'vendor')]) {
+      for (const name of names(parent)) {
+        if (!name.endsWith('.bak') && !name.startsWith('claude-backup-')) continue;
+        const target = path.join(parent, name);
+        try {
+          if (statSync(target).mtimeMs >= cutoff) continue;
+        } catch {
+          continue;
+        }
+        add(done, await removeTree(target));
+      }
+    }
+  }
+  return done;
+}
+
+/**
+ * A plugin marketplace is a git checkout. One that uses Git LFS keeps a second
+ * copy of every large file under .git/lfs/objects (hyperframes: 577 MB). Git
+ * reads that store only when it checks a file out again, and fetches what is
+ * missing, so a store nothing was written to for a day is removed.
+ */
+async function pruneLfsStores() {
+  /** @type {Cleaned} */
+  const done = { files: 0, bytes: 0 };
+  const cutoff = Date.now() - DAY_MS;
+  for (const marketplace of dirs(path.join(CLAUDE_DIR, 'plugins', 'marketplaces'))) {
+    const store = path.join(marketplace, '.git', 'lfs', 'objects');
+    const inside = await filesUnder(store);
+    if (inside.length > 0 && inside.every((file) => file.mtimeMs < cutoff)) add(done, await removeTree(store));
+  }
+  return done;
+}
+
+/**
+ * npm and uv keep every package any terminal ever fetched (the app points both
+ * caches into data/), and neither ever removes one. Each cache is deleted a
+ * month after it was first seen; the tools fetch again what they still use.
+ */
+async function resetOldCaches() {
+  /** @type {Cleaned} */
+  const done = { files: 0, bytes: 0 };
+  const cutoff = Date.now() - KEEP_CACHE_DAYS * DAY_MS;
+  for (const cache of [path.join(DATA_DIR, 'npm-cache'), path.join(UV_DIR, 'cache')]) {
+    const stamp = path.join(cache, CACHE_STAMP);
+    try {
+      if ((await stat(stamp)).mtimeMs < cutoff) add(done, await removeTree(cache));
+    } catch {
+      // First sight of this cache: its month starts now. No cache folder: nothing to write into.
+      await writeFile(stamp, '').catch(() => {});
+    }
+  }
+  return done;
+}
+
+/**
+ * Hermes keeps what an update replaced (dependency environments, its own
+ * runtime, tools a running process still had open) until its collector runs.
+ * The collector skips anything a running Hermes still uses, and anything
+ * younger than a day.
+ */
+async function collectHermes() {
+  if (!hermesInstalled()) return;
+  try {
+    const spec = await hermesLaunch(['pm', 'gc'], baseEnvironment());
+    const { stdout } = await run(spec.file, spec.args, { env: spec.env, windowsHide: true, timeout: 300_000 });
+    const summary = stdout.split(/\r?\n/).filter((line) => line.startsWith('gc:')).join('; ');
+    if (/removed [1-9]/.test(summary)) log(`janitor: hermes ${summary}`);
+  } catch (error) {
+    log(`janitor: hermes pm gc failed ${describe(error)}`);
+  }
 }
 
 /**
@@ -270,6 +402,67 @@ function dirs(dir) {
   } catch {
     return [];
   }
+}
+
+/** Names of everything directly inside `dir`. @param {string} dir @returns {string[]} */
+function names(dir) {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+}
+
+/** Plain files under `dir` at any depth; links are not followed. @param {string} dir @returns {Promise<Entry[]>} */
+async function filesUnder(dir) {
+  /** @type {Entry[]} */
+  const out = [];
+  let handle;
+  try {
+    handle = await opendir(dir);
+  } catch {
+    return out;
+  }
+  for await (const entry of handle) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...await filesUnder(full));
+    else if (entry.isFile()) {
+      try {
+        const info = await stat(full);
+        out.push({ name: entry.name, path: full, size: info.size, mtimeMs: info.mtimeMs });
+      } catch {
+        // Gone between the listing and the stat.
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Deletes a file or a whole folder. Something in it still in use: what could
+ * be deleted is, and the next pass takes the rest.
+ * @param {string} target
+ * @returns {Promise<Cleaned>}
+ */
+async function removeTree(target) {
+  /** @type {Cleaned} */
+  const done = { files: 0, bytes: 0 };
+  try {
+    const info = await stat(target);
+    const inside = info.isDirectory() ? await filesUnder(target) : [{ size: info.size }];
+    await rm(target, { recursive: true, force: true });
+    done.files = inside.length;
+    done.bytes = inside.reduce((sum, file) => sum + file.size, 0);
+  } catch {
+    // In use, or gone already.
+  }
+  return done;
+}
+
+/** @param {Cleaned} total @param {Cleaned} done */
+function add(total, done) {
+  total.files += done.files;
+  total.bytes += done.bytes;
 }
 
 /** @param {Entry[]} entries @returns {Cleaned} */

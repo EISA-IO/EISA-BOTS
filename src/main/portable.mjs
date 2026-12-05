@@ -187,9 +187,11 @@ step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, Ollama, design and vid
 // toolchain: whisper-cli is a static binary; source checkouts nothing runs).
 const RUNTIME_SKIP = /** @type {Record<string, { dirs?: string[], files?: string[], anywhere?: string[] }>} */ ({
   agents: IS_WIN
-    ? { dirs: ['crush'], files: ['claude'], anywhere: ['claude-backup-*', 'aarch64-apple-darwin', 'x86_64-apple-darwin'] }
-    : { dirs: ['crush'], files: ['*.exe'], anywhere: ['claude-backup-*', 'x86_64-pc-windows-msvc'] },
+    ? { dirs: ['crush'], files: ['claude'], anywhere: ['claude-backup-*', '*.bak', 'aarch64-apple-darwin', 'x86_64-apple-darwin'] }
+    : { dirs: ['crush'], files: ['*.exe'], anywhere: ['claude-backup-*', '*.bak', 'x86_64-pc-windows-msvc'] },
   'video-editor': { dirs: ['toolchain', 'ffmpeg-src', 'remotion-src', 'hyperframes-src'] },
+  // What a Hermes update set aside because a running process still had it open.
+  'hermes-agent-tools': { anywhere: ['.reclaim-*'] },
 });
 for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'ollama', 'design-tools', 'video-editor', 'tools', 'skills']) {
   const skip = RUNTIME_SKIP[dir] ?? {};
