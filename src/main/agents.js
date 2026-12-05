@@ -32,7 +32,7 @@ import { CODEX_PLAIN_ARGS, claudePlainArgs, codexCloudInstructions } from './pla
  * @typedef {object} SpawnRequest
  * @property {string} agent
  * @property {string} [mode]     Hermes: key of HERMES_MODES (default "chat"). OpenClaw: "chat" or an id from its menu (openclaw.js).
- * @property {string} [profile]  Hermes only: the bot (profile) to run as.
+ * @property {string} [profile]  Hermes: the bot (profile) to run as. OpenClaw chat: the agent to talk to (default: its default agent).
  * @property {string} [model]    This terminal only: overrides the configured model.
  * @property {string} [session]  Session id to start (or resume) the conversation under; see workspace.js.
  * @property {boolean} [resume]  The session already has history: resume it instead of starting it.
@@ -269,7 +269,7 @@ export async function launchSpec(request, folder, options) {
       const item = openclawMode(request.mode ?? 'chat');
       if (!item) throw new Error(`Unknown OpenClaw command: ${request.mode}`);
       // The terminal UI, on this pane's own conversation with the default agent ("/agent <id>" in it switches).
-      if (item.id === 'chat') return openclawLaunch(['tui', ...(request.session ? ['--session', `agent:${openclawAgent()}:${request.session}`] : [])], env);
+      if (item.id === 'chat') return openclawLaunch(['tui', ...(request.session ? ['--session', `agent:${openclawAgent(request.profile)}:${request.session}`] : [])], env);
       // A menu command: its answer stays on screen, in a shell where any other `openclaw ...` can be typed next.
       const spec = openclawLaunch(openclawArgs(item), env);
       const command = [spec.file, ...spec.args];

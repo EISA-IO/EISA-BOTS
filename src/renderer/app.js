@@ -100,7 +100,14 @@ const ui = {
   openclawGateway: byId('openclaw-gateway'),
   openclawPower: /** @type {HTMLButtonElement} */ (byId('openclaw-power')),
   openclawState: byId('openclaw-state'),
-  openclawModel: /** @type {HTMLSelectElement} */ (byId('openclaw-model')),
+  openclawModelSection: byId('openclaw-model-section'),
+  openclawModelName: byId('openclaw-model-name'),
+  openclawAgentsSection: byId('openclaw-agents-section'),
+  openclawAgents: byId('openclaw-agents'),
+  openclawAgentName: /** @type {HTMLInputElement} */ (byId('openclaw-agent-name')),
+  openclawMessaging: byId('openclaw-messaging'),
+  openclawChannels: byId('openclaw-channels'),
+  openclawMore: byId('openclaw-more'),
   openclawAutostart: byId('openclaw-autostart'),
   openclawUse: byId('openclaw-use'),
   openclawMenu: byId('openclaw-menu'),
@@ -187,6 +194,7 @@ async function start() {
   bindHermes();
   bindOllama();
   bindOpenclaw();
+  bindConnect();
   hydra.onOllamaProgress(onPull);
   void refreshOpenclaw();
   void refreshOllama();
@@ -332,6 +340,7 @@ function agentFor(launch) {
   const available = app.agents.find((a) => a.id === launch.agent && a.available);
   if (!available) return undefined;
   if (launch.agent === 'openclaw' && launch.mode && launch.mode !== 'chat') return { ...available, label: `OpenClaw · ${openclawItem(launch.mode)?.label ?? launch.mode}` };
+  if (launch.agent === 'openclaw' && launch.profile) return { ...available, label: `OpenClaw · ${launch.profile}` };
   return launch.agent === 'hermes' && (launch.mode || launch.profile) ? { ...available, label: hermesLabel(launch) } : available;
 }
 
@@ -693,7 +702,7 @@ function bindHermes() {
 // The panel for OpenClaw (main/openclaw.js): its gateway, its model, its chat
 // and Control UI, and one button for each command of its menu.
 
-/** What the panel is waiting for, shown on the control that started it. @type {'setup' | 'start' | 'stop' | 'model' | undefined} */
+/** What the panel is waiting for, shown on the control that started it. @type {'setup' | 'start' | 'stop' | 'model' | 'agent' | undefined} */
 let openclawBusy;
 
 /** @param {string} mode  A menu item's id. */
@@ -743,7 +752,7 @@ function renderOpenclaw() {
   const starting = openclawBusy === 'start';
   ui.openclawBtn.title = `OpenClaw${s.version ? ` ${s.version}` : ''} · ${!s.configured ? 'not set up yet' : s.running ? `gateway running on port ${s.port}` : 'gateway stopped; starts when you open Chat or the Control UI'}`;
   ui.openclawSetup.hidden = s.configured;
-  for (const section of [ui.openclawGateway, ui.openclawUse, ui.openclawMenu]) section.hidden = !s.configured;
+  for (const section of [ui.openclawGateway, ui.openclawModelSection, ui.openclawUse, ui.openclawAgentsSection, ui.openclawMessaging, ui.openclawMore]) section.hidden = !s.configured;
   ui.openclawFolder.textContent = s.folder;
   ui.openclawSetupBtn.disabled = openclawBusy === 'setup';
   ui.openclawSetupBtn.textContent = openclawBusy === 'setup' ? 'Setting up… about a minute' : 'Set up';
@@ -754,22 +763,17 @@ function renderOpenclaw() {
   ui.openclawPower.title = s.running ? 'Stops the gateway: channels disconnect, automations pause and open chats end' : 'Starts the gateway now';
   const about = `OpenClaw ${s.version ?? ''} · port ${s.port} · data in ${s.folder}`;
   ui.openclawState.textContent = starting ? 'Starting the gateway. The first start takes a minute or two.'
-    : !s.model ? 'No model chosen yet: pick one below, then open Chat.'
+    : !s.model ? 'No model chosen yet: press Change… under Model, then open Chat.'
     : s.running ? `Running. ${about}`
     : `Stopped; starts when you open Chat or the Control UI. ${about}`;
   ui.openclawState.classList.toggle('is-warn', !s.model && !starting);
 
-  // The model: local ones first, the one in use even when it was set in OpenClaw itself, then the guided sign-in.
-  const current = s.local || s.model;
-  const known = s.localModels.some((m) => m.id === current);
-  ui.openclawModel.innerHTML = [
-    ...(current ? [] : ['<option value="">Choose a model…</option>']),
-    ...(current && !known ? [`<option value="${escapeHtml(current)}">${escapeHtml(current)}</option>`] : []),
-    ...s.localModels.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`),
-    '<option value="+cloud">Cloud model: sign in to a provider…</option>',
-  ].join('');
-  ui.openclawModel.value = current;
-  ui.openclawModel.disabled = openclawBusy === 'model';
+  ui.openclawModelName.textContent = openclawBusy === 'model' ? 'Saving…' : s.localModels.find((m) => m.id === s.local)?.label ?? (s.model || 'none chosen yet');
+  ui.openclawAgents.innerHTML = s.agents.map((a) => `
+    <li><span><code>${escapeHtml(a.id)}</code>${a.isDefault ? '<em>default</em>' : ''}</span>
+      <button class="btn small" type="button" data-agent="${escapeHtml(a.id)}" title="Open a chat with this agent">Chat</button></li>`).join('');
+  byId('openclaw-agent-add').textContent = openclawBusy === 'agent' ? 'Adding…' : 'New agent';
+  ui.openclawChannels.textContent = `Telegram: ${s.channels.telegram ? 'set up' : 'not set up'} · WhatsApp: ${s.channels.whatsapp ? 'linked' : 'not linked'}. A connected channel answers while the gateway runs.`;
   ui.openclawAutostart.classList.toggle('is-on', s.autostart);
   ui.openclawAutostart.setAttribute('aria-checked', String(s.autostart));
   ui.openclawMenu.innerHTML = s.menu.map((group) => `
@@ -844,16 +848,17 @@ function runOpenclawItem(mode) {
  * Opens an OpenClaw pane without the name dialog: "chat" is its terminal UI,
  * anything else one command of its menu.
  * @param {string} mode
+ * @param {string} [agentId]  Chat only: the agent to talk to, when not the default one.
  */
-async function spawnOpenclaw(mode) {
+async function spawnOpenclaw(mode, agentId) {
   const agent = app.agents.find((a) => a.id === 'openclaw' && a.available);
   if (!agent) return toast('OpenClaw is not installed in this copy of Eisa Bots');
   // Only the chat needs a model; the model commands are how one is chosen.
   if ((mode === 'chat' || !app.openclaw?.configured) && !openclawReady()) return;
   if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
   /** @type {SpawnRequest} */
-  const launch = { agent: 'openclaw', ...(mode === 'chat' ? {} : { mode }), folder: app.state.folder };
-  const pane = createPane(launch, '', agentFor(launch) ?? agent);
+  const launch = { agent: 'openclaw', ...(mode === 'chat' ? {} : { mode }), ...(mode === 'chat' && agentId ? { profile: agentId } : {}), folder: app.state.folder };
+  const pane = createPane(launch, launch.profile ? `OpenClaw · ${launch.profile}` : '', agentFor(launch) ?? agent);
   gatewayNotice(pane, mode);
   await placeAndStart(pane);
   void refreshOpenclaw();
@@ -879,16 +884,26 @@ function bindOpenclaw() {
     if (app.openclaw?.running) void openclawDo('stop', () => hydra.openclawGateway(false), 'OpenClaw gateway stopped');
     else void openclawDo('start', () => hydra.openclawGateway(true), 'OpenClaw gateway running');
   });
-  ui.openclawModel.addEventListener('change', () => {
-    const model = ui.openclawModel.value;
-    if (model === '+cloud') {
-      renderOpenclaw();
-      toggleOpenclaw(false);
-      return void spawnOpenclaw('model');
-    }
-    if (!model) return;
-    toast('Saving the model…');
-    void openclawDo('model', () => hydra.openclawModel(model), `OpenClaw now uses ${model.replace(/^ollama:/, '')}`);
+  byId('openclaw-model-btn').addEventListener('click', () => { toggleOpenclaw(false); void openOpenclawModelPicker(); });
+  ui.openclawAgents.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-agent]');
+    if (!(button instanceof HTMLElement) || !button.dataset.agent) return;
+    toggleOpenclaw(false);
+    void spawnOpenclaw('chat', app.openclaw?.agents.find((a) => a.id === button.dataset.agent && !a.isDefault)?.id);
+  });
+  byId('openclaw-agent-form').addEventListener('submit', (event) => {
+    event.preventDefault();
+    const name = ui.openclawAgentName.value.trim();
+    if (!name) return;
+    void openclawDo('agent', async () => {
+      const status = await hydra.openclawAgent(name);
+      ui.openclawAgentName.value = '';
+      return status;
+    }, `Agent ${name} added`);
+  });
+  ui.openclawMessaging.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
+    if (button instanceof HTMLElement && button.dataset.mode) runOpenclawItem(button.dataset.mode);
   });
   ui.openclawAutostart.addEventListener('click', () => {
     const on = !app.openclaw?.autostart;
@@ -909,6 +924,261 @@ function bindOpenclaw() {
     if (!ui.openclawPanel.hidden && !target.closest('#openclaw-panel, #openclaw-btn')) toggleOpenclaw(false);
   });
 }
+
+/** The model for new OpenClaw conversations: local models, every OpenRouter model, any "provider/model", or a provider's own sign-in. */
+async function openOpenclawModelPicker() {
+  const s = app.openclaw;
+  if (!s?.configured) return;
+  if (app.models.length === 0) app.models = await hydra.hermesModels().catch(() => []);
+  const current = s.local || s.model;
+  const pick = (/** @type {string} */ id, /** @type {string} */ label) => void openclawDo('model', () => hydra.openclawModel(id), `OpenClaw now uses ${label}`);
+  const key = keyUsable() ? '' : ' · needs the OpenRouter key (Hermes panel)';
+  palette.open('', {
+    placeholder: `OpenClaw model (now ${current || 'none'}): local, OpenRouter, or type provider/model…`,
+    source: () => [
+      ...s.localModels.map((m) => ({ group: m.id === current ? 'Current' : 'Local', label: m.label, hint: 'Ollama, on this computer', run: () => pick(m.id, m.label) })),
+      { group: 'Other provider', label: 'Sign in to Anthropic, OpenAI, Google or another provider…', hint: "OpenClaw's own guided steps, in a pane", run: () => void spawnOpenclaw('model') },
+      ...[...app.models]
+        .sort((a, b) => Number(`openrouter/${b.id}` === current) - Number(`openrouter/${a.id}` === current))
+        .map((m) => ({
+          group: `openrouter/${m.id}` === current ? 'Current' : 'OpenRouter',
+          label: `openrouter/${m.id}`,
+          hint: `${compact(m.context)} context · ${price(m.prompt)} in / ${price(m.completion)} out per million tokens${key}`,
+          run: () => pick(`openrouter/${m.id}`, m.id),
+        })),
+    ],
+    custom: (query) => (/^[\w.-]+\/[\w.:/@+~-]+$/.test(query) && !app.models.some((m) => `openrouter/${m.id}` === query)
+      ? { group: 'Custom', label: query, hint: 'use this model id', run: () => pick(query, query) }
+      : undefined),
+  });
+}
+
+// ---------------------------------------------------------------- connect
+//
+// Telegram and WhatsApp for Hermes or OpenClaw, as a short form (main/messaging.js)
+// instead of either tool's terminal wizard.
+
+/**
+ * @typedef {object} ConnectState
+ * @property {'hermes' | 'openclaw'} target
+ * @property {'telegram' | 'whatsapp'} platform
+ * @property {'form' | 'pair' | 'qr' | 'done'} step
+ * @property {boolean} busy
+ * @property {string} [bot]      Telegram: the bot's username.
+ * @property {boolean} [pairing] Telegram: nobody is allowed yet; a code approves the first person.
+ * @property {number} [poll]     WhatsApp: the timer that asks for the link's state.
+ * @property {string} [shown]    WhatsApp: what the dialog shows now, so a poll only redraws on change.
+ * @property {Record<string, string>} [fields]  What was typed, by input id: a redraw (a refusal, the busy state) keeps it.
+ */
+
+/** @type {ConnectState | undefined} */
+let connect;
+
+const connectName = (/** @type {'hermes' | 'openclaw'} */ target) => (target === 'hermes' ? 'Hermes' : 'OpenClaw');
+
+/**
+ * @param {'hermes' | 'openclaw'} target
+ * @param {'telegram' | 'whatsapp'} platform
+ */
+function openConnect(target, platform) {
+  if (target === 'openclaw' && !app.openclaw?.configured) { toggleOpenclaw(true); return toast('OpenClaw is not set up yet: press Set up'); }
+  toggleHermes(false);
+  toggleOpenclaw(false);
+  connect = { target, platform, step: 'form', busy: false };
+  byId('connect-dialog').hidden = false;
+  renderConnect();
+}
+
+function closeConnect() {
+  if (!connect) return;
+  if (connect.poll) clearInterval(connect.poll);
+  if (connect.platform === 'whatsapp') void hydra.messaging('whatsapp-cancel').catch(() => {});
+  connect = undefined;
+  byId('connect-dialog').hidden = true;
+  void refreshOpenclaw();
+  focusPane(app.focused);
+}
+
+/** @param {string} [error] */
+function renderConnect(error = '') {
+  const c = connect;
+  if (!c) return;
+  const who = connectName(c.target);
+  const body = byId('connect-body');
+  const next = /** @type {HTMLButtonElement} */ (byId('connect-next'));
+  const extra = byId('connect-extra');
+  const failed = byId('connect-error');
+  failed.hidden = !error;
+  failed.textContent = error;
+  extra.hidden = true;
+  next.hidden = false;
+  next.disabled = c.busy;
+  byId('connect-title').textContent = `Connect ${c.platform === 'telegram' ? 'Telegram' : 'WhatsApp'} to ${who}`;
+  const gatewayNote = c.target === 'hermes'
+    ? 'Hermes answers while its messaging gateway runs: keep that terminal open.'
+    : 'OpenClaw answers while its gateway runs. Switch on "Start the gateway with Eisa Bots" in the OpenClaw panel to have it always ready.';
+  if (c.target === 'hermes' && c.step !== 'form') {
+    extra.hidden = false;
+    extra.textContent = 'Run messaging gateway';
+  }
+
+  if (c.platform === 'telegram' && c.step === 'form') {
+    body.innerHTML = `
+      <ol>
+        <li>In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> and send <code>/newbot</code>.</li>
+        <li>Give the bot a name and a username when it asks.</li>
+        <li>Copy the token it answers with and paste it here.</li>
+      </ol>
+      <label for="connect-token">Bot token</label>
+      <input id="connect-token" type="password" placeholder="123456789:AA…" spellcheck="false" required>
+      <label for="connect-user">Your Telegram id (optional)</label>
+      <input id="connect-user" inputmode="numeric" placeholder="A number; send any message to @userinfobot to see yours" spellcheck="false">
+      <p class="drawer-note">With your id, only you can talk to the bot, at once. Without it, the bot sends a code to the first person who writes, and you approve it in the next step.</p>`;
+    next.textContent = c.busy ? 'Checking with Telegram…' : 'Connect';
+    /** @type {HTMLInputElement} */ (byId('connect-token')).focus();
+  } else if (c.platform === 'telegram' && c.step === 'pair') {
+    body.innerHTML = `
+      <p><strong>@${escapeHtml(c.bot ?? '')}</strong> is connected to ${who}.</p>
+      <ol>
+        <li>Open <a href="https://t.me/${escapeHtml(c.bot ?? '')}" target="_blank" rel="noreferrer">t.me/${escapeHtml(c.bot ?? '')}</a> in Telegram and send it any message.</li>
+        <li>It answers with a pairing code. Type the code here.</li>
+      </ol>
+      <label for="connect-code">Pairing code</label>
+      <input id="connect-code" placeholder="e.g. ABCD1234" spellcheck="false" required>
+      <p class="drawer-note">${gatewayNote}</p>`;
+    next.textContent = c.busy ? 'Approving…' : 'Approve';
+    /** @type {HTMLInputElement} */ (byId('connect-code')).focus();
+  } else if (c.platform === 'whatsapp' && c.step === 'form') {
+    body.innerHTML = `
+      <p>${who} joins your WhatsApp as a linked device, like WhatsApp Web. You scan one QR code with your phone.</p>
+      <label for="connect-number">Your WhatsApp number, with country code</label>
+      <input id="connect-number" inputmode="tel" placeholder="+1 555 123 4567" spellcheck="false">
+      <p class="drawer-note">Only this number may write to the assistant: talk to it in your own "Message yourself" chat. Leave it empty to approve other people by code instead.</p>
+      ${c.target === 'hermes' ? `<label for="connect-mode">This WhatsApp account is</label>
+      <select id="connect-mode">
+        <option value="self-chat">My own number: I talk to Hermes in "Message yourself"</option>
+        <option value="bot">A separate number for the bot: people write to it</option>
+      </select>` : ''}
+      <p class="drawer-note" id="connect-first"></p>`;
+    next.textContent = 'Show QR code';
+    void hydra.messaging('whatsapp-info', { target: c.target }).then((info) => {
+      const note = document.getElementById('connect-first');
+      if (!note || connect !== c) return;
+      note.textContent = info.linked ? 'A phone is linked already. Showing a new code links again.'
+        : info.installed ? '' : `First time: the WhatsApp connector is downloaded into the Eisa Bots folder${c.target === 'openclaw' ? ' (66 MB)' : ''}. This can take several minutes.`;
+    }, () => {});
+    /** @type {HTMLInputElement} */ (byId('connect-number')).focus();
+  } else if (c.platform === 'whatsapp' && c.step === 'qr') {
+    next.hidden = true;
+  } else {
+    body.innerHTML = c.platform === 'telegram'
+      ? `<p>Done. Write to <strong>@${escapeHtml(c.bot ?? '')}</strong> in Telegram and ${who} answers.</p><p class="drawer-note">${gatewayNote}</p>`
+      : `<p>Done. WhatsApp is linked to ${who}.</p><p class="drawer-note">${gatewayNote}</p>`;
+    next.textContent = 'Close';
+  }
+  restoreConnectFields();
+}
+
+/** Puts back what was typed after the form was drawn again. */
+function restoreConnectFields() {
+  for (const [id, value] of Object.entries(connect?.fields ?? {})) {
+    const input = document.getElementById(id);
+    if (input instanceof HTMLInputElement || input instanceof HTMLSelectElement) input.value = value;
+  }
+}
+
+
+/** Draws what the WhatsApp link is doing: the download, the QR code, the result. */
+async function pollWhatsapp() {
+  const c = connect;
+  if (!c || c.step !== 'qr') return;
+  const state = await hydra.messaging('whatsapp-state').catch(() => undefined);
+  if (!state || connect !== c || c.step !== 'qr') return;
+  const body = byId('connect-body');
+  const key = `${state.status}:${state.image ?? ''}:${state.matrix?.length ?? ''}:${state.matrix?.[8]?.join('') ?? ''}`;
+  if (state.status === 'connected') {
+    if (c.poll) clearInterval(c.poll);
+    c.step = 'done';
+    return renderConnect();
+  }
+  if (state.status === 'error' || state.status === 'idle') {
+    if (c.poll) clearInterval(c.poll);
+    c.step = 'form';
+    return renderConnect(state.message ?? 'The link attempt ended. Try again.');
+  }
+  if (key === c.shown) return;
+  c.shown = key;
+  const scan = '<ol><li>On your phone open WhatsApp.</li><li>Settings (or the ⋮ menu) → Linked devices → Link a device.</li><li>Point the phone at this code.</li></ol>';
+  if (state.status === 'qr' && state.image) {
+    body.innerHTML = `${scan}<img class="connect-qr" alt="WhatsApp QR code" src="${escapeHtml(state.image)}"><p class="drawer-note">The code renews by itself about once a minute.</p>`;
+  } else if (state.status === 'qr' && state.matrix) {
+    body.innerHTML = `${scan}<canvas class="connect-qr" width="264" height="264"></canvas><p class="drawer-note">The code renews by itself about once a minute.</p>`;
+    const canvas = /** @type {HTMLCanvasElement} */ (body.querySelector('canvas'));
+    const size = state.matrix.length;
+    // Four empty squares around the code, as a QR reader expects.
+    const edge = 4;
+    canvas.width = canvas.height = (size + edge * 2) * 8;
+    const pen = /** @type {CanvasRenderingContext2D} */ (canvas.getContext('2d'));
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.fillStyle = '#000';
+    state.matrix.forEach((/** @type {boolean[]} */ row, /** @type {number} */ y) => row.forEach((on, x) => { if (on) pen.fillRect((x + edge) * 8, (y + edge) * 8, 8, 8); }));
+  } else {
+    body.innerHTML = `<p class="connect-wait">${state.status === 'installing' ? 'Downloading the WhatsApp connector. First time only; this can take several minutes…' : 'Preparing the QR code…'}</p>`;
+  }
+}
+
+async function submitConnect() {
+  const c = connect;
+  if (!c || c.busy) return;
+  if (c.step === 'done') return closeConnect();
+  const value = (/** @type {string} */ id) => /** @type {HTMLInputElement | null} */ (document.getElementById(id))?.value.trim() ?? '';
+  c.fields = Object.fromEntries([...byId('connect-body').querySelectorAll('input, select')].map((el) => [el.id, /** @type {HTMLInputElement} */ (el).value.trim()]));
+  try {
+    if (c.platform === 'telegram' && c.step === 'form') {
+      const request = { target: c.target, token: value('connect-token'), userId: value('connect-user') };
+      c.busy = true;
+      renderConnect();
+      const result = await hydra.messaging('telegram', request);
+      if (connect !== c) return;
+      Object.assign(c, { busy: false, bot: result.bot, pairing: result.pairing, step: result.pairing ? 'pair' : 'done', fields: {} });
+      renderConnect();
+    } else if (c.platform === 'telegram' && c.step === 'pair') {
+      const code = value('connect-code');
+      c.busy = true;
+      byId('connect-next').textContent = 'Approving…';
+      await hydra.messaging('approve', { target: c.target, platform: 'telegram', code });
+      if (connect !== c) return;
+      Object.assign(c, { busy: false, step: 'done' });
+      renderConnect();
+    } else if (c.platform === 'whatsapp' && c.step === 'form') {
+      await hydra.messaging('whatsapp', { target: c.target, number: value('connect-number'), mode: value('connect-mode') || 'self-chat' });
+      if (connect !== c) return;
+      Object.assign(c, { step: 'qr', shown: undefined });
+      renderConnect();
+      void pollWhatsapp();
+      c.poll = window.setInterval(() => void pollWhatsapp(), 1500);
+    }
+  } catch (error) {
+    if (connect !== c) return;
+    c.busy = false;
+    renderConnect(errorText(error));
+  }
+}
+
+function bindConnect() {
+  document.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest?.('button[data-connect]');
+    if (!(button instanceof HTMLElement)) return;
+    openConnect(button.dataset.target === 'hermes' ? 'hermes' : 'openclaw', button.dataset.connect === 'whatsapp' ? 'whatsapp' : 'telegram');
+  });
+  byId('connect-form').addEventListener('submit', (event) => { event.preventDefault(); void submitConnect(); });
+  byId('connect-cancel').addEventListener('click', closeConnect);
+  byId('connect-extra').addEventListener('click', () => void spawnHermes('gateway'));
+  byId('connect-dialog').addEventListener('mousedown', (event) => { if (event.target === event.currentTarget) closeConnect(); });
+  byId('connect-dialog').addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); closeConnect(); } });
+}
+
 
 // ---------------------------------------------------------------- ollama
 //
@@ -2144,7 +2414,9 @@ function paletteCommands() {
       run: () => { toggleHermes(true); ui.hermesKey.focus(); } },
     { group: 'Hermes', label: 'Bots, key and platforms', run: () => toggleHermes(true) },
     { group: 'Hermes', label: 'Open every bot side by side', run: () => void openAllBots() },
-    { group: 'Hermes', label: 'Connect messaging platforms (Telegram, Discord, Slack…)', run: () => void spawnHermes('gateway-setup') },
+    { group: 'Hermes', label: 'Connect Telegram to Hermes', hint: 'three short steps', run: () => openConnect('hermes', 'telegram') },
+    { group: 'Hermes', label: 'Connect WhatsApp to Hermes', hint: 'scan one QR code', run: () => openConnect('hermes', 'whatsapp') },
+    { group: 'Hermes', label: 'Connect other messaging platforms (Discord, Slack…)', run: () => void spawnHermes('gateway-setup') },
     { group: 'Hermes', label: 'Run messaging gateway (serves every bot)', run: () => void spawnHermes('gateway') },
     { group: 'Hermes', label: 'Hermes setup wizard', run: () => void spawnHermes('setup') },
     { group: 'Hermes', label: 'Hermes doctor', run: () => void spawnHermes('doctor') },
@@ -2152,6 +2424,9 @@ function paletteCommands() {
       { group: 'OpenClaw', label: 'OpenClaw: gateway, model and every command', hint: !app.openclaw.configured ? 'not set up yet' : app.openclaw.running ? 'gateway running' : 'gateway stopped', run: () => toggleOpenclaw(true) },
       { group: 'OpenClaw', label: 'OpenClaw chat', hint: app.openclaw.model, run: () => void spawnOpenclaw('chat') },
       { group: 'OpenClaw', label: 'OpenClaw Control UI', hint: 'chat, channels, sessions, automations and settings in a window', run: () => void openOpenclawUi() },
+      { group: 'OpenClaw', label: 'Connect Telegram to OpenClaw', hint: 'three short steps', run: () => openConnect('openclaw', 'telegram') },
+      { group: 'OpenClaw', label: 'Connect WhatsApp to OpenClaw', hint: 'scan one QR code', run: () => openConnect('openclaw', 'whatsapp') },
+      { group: 'OpenClaw', label: 'OpenClaw model…', hint: app.openclaw.model, run: () => void openOpenclawModelPicker() },
       ...(app.openclaw.configured ? app.openclaw.menu.flatMap((group) => group.items.map((item) =>
         ({ group: 'OpenClaw', label: `OpenClaw: ${item.label}`, hint: item.hint, run: () => runOpenclawItem(item.id) }))) : []),
     ] : []),

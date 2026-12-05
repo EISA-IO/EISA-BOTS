@@ -189,6 +189,9 @@ async function hermes(args, shared) {
   return run(spec.file, spec.args, { cwd: HERMES_HOME, env: spec.env, windowsHide: true, timeout: 120_000 });
 }
 
+// For messaging.js: the settings its Telegram and WhatsApp forms write.
+export { hermes as hermesCli };
+
 // ---------------------------------------------------------------- model
 
 /**

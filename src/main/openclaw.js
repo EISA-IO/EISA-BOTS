@@ -14,7 +14,7 @@
 
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR, IS_WIN, OPENCLAW_ENTRY, OPENCLAW_HOME, OPENCLAW_NODE, RUNTIME_DIR, SECRETS_FILE } from './paths.js';
@@ -191,6 +191,9 @@ function said(error) {
   return text.slice(-3).join(' ').trim() || describe(error).split('\n')[0];
 }
 
+// For messaging.js, which runs channel commands of its own.
+export { openclaw as openclawCli, said as openclawSaid, patchConfig as patchOpenclawConfig };
+
 /**
  * `openclaw` in every Eisa terminal: a launcher in data/bin, which is on their
  * PATH. It names Eisa's state folder itself, so it is the same OpenClaw when
@@ -269,13 +272,56 @@ function readConfig() {
 
 /**
  * The agent a chat pane talks to and an agent-scoped command is about: the
+ * one asked for when it exists (a chat opened from the panel's agent list), the
  * one marked default, else "main", else the first. Named on every such
  * command, because OpenClaw stops guessing as soon as a second agent exists.
  */
-export function openclawAgent() {
+export function openclawAgent(wanted = '') {
   const entries = readConfig()?.agents?.entries;
   const ids = entries && typeof entries === 'object' ? Object.keys(entries) : [];
+  if (wanted && ids.includes(wanted)) return wanted;
   return ids.find((id) => entries[id]?.default === true) ?? (ids.length === 0 || ids.includes('main') ? 'main' : ids[0]);
+}
+
+/** The agents of this gateway, the default one first. @returns {{ id: string, isDefault: boolean }[]} */
+export function openclawAgents() {
+  const entries = readConfig()?.agents?.entries;
+  const ids = entries && typeof entries === 'object' ? Object.keys(entries) : [];
+  const first = openclawAgent();
+  return [...new Set([first, ...ids])].map((id) => ({ id, isDefault: id === first }));
+}
+
+/**
+ * Adds an agent: a separate assistant with its own workspace, memory and
+ * sessions, on the same gateway and model.
+ * @param {string} name
+ * @param {Record<string, string>} shared
+ */
+export async function addOpenclawAgent(name, shared) {
+  if (!openclawConfigured()) throw new Error('Set OpenClaw up first.');
+  const id = String(name ?? '').trim();
+  if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) throw new Error('An agent name is lowercase letters, digits, - and _, without spaces.');
+  if (openclawAgents().some((agent) => agent.id === id)) throw new Error(`There is an agent named ${id} already.`);
+  try {
+    await openclaw(['agents', 'add', id, '--non-interactive', '--workspace', path.join(OPENCLAW_HOME, 'workspace', id), '--json'], shared, 300_000);
+  } catch (error) {
+    // A busy gateway can save the agent and still not confirm it took it; it reads the saved config by itself.
+    if (!openclawAgents().some((agent) => agent.id === id)) throw new Error(`OpenClaw did not add the agent: ${said(error)}`);
+  }
+  log(`openclaw: agent ${id} added`);
+}
+
+/** Which of the two channels the forms set up are connected. */
+function channelState() {
+  const channels = readConfig()?.channels ?? {};
+  let whatsapp = false;
+  try {
+    const dir = path.join(OPENCLAW_HOME, 'credentials', 'whatsapp');
+    whatsapp = readdirSync(dir).some((account) => existsSync(path.join(dir, account, 'creds.json')));
+  } catch {
+    // Never linked.
+  }
+  return { telegram: Boolean(channels.telegram && channels.telegram.enabled !== false), whatsapp };
 }
 
 /**
@@ -356,7 +402,7 @@ export async function setOpenclawModel(model, shared) {
     await useLocalModel(model, shared, true);
     writeHydraSetting('openclawModel', model);
   } else {
-    if (!/^[\w.-]+\/[\w.:/@+-]+$/.test(model)) throw new Error('Not a model id. OpenClaw names models "provider/model".');
+    if (!/^[\w.-]+\/[\w.:/@+~-]+$/.test(model)) throw new Error('Not a model id. OpenClaw names models "provider/model".');
     await patchConfig({ agents: { defaults: { model: { primary: model } } } }, shared);
     writeHydraSetting('openclawModel', '');
   }
@@ -573,6 +619,8 @@ export const openclawAutostart = () => readHydraSettings().get('openclawStart') 
  * @property {{ id: string, label: string }[]} localModels   Local models that can call tools.
  * @property {{ title: string, items: { id: string, label: string, hint: string, gateway: boolean, offline: boolean }[] }[]} menu
  * @property {string} folder        Where its state lives, relative to the Eisa Bots folder.
+ * @property {{ id: string, isDefault: boolean }[]} agents   Its agents, the default one first.
+ * @property {{ telegram: boolean, whatsapp: boolean }} channels   Connected through the forms in the panel.
  */
 
 /** @returns {Promise<OpenclawStatus>} */
@@ -591,6 +639,8 @@ export async function openclawStatus() {
     localModels: localModelChoices(),
     menu: OPENCLAW_MENU.map((group) => ({ title: group.title, items: group.items.map(({ id, label, hint, gateway, offline }) => ({ id, label, hint, gateway: Boolean(gateway), offline: Boolean(offline) })) })),
     folder: path.join('data', path.basename(OPENCLAW_HOME)),
+    agents: openclawAgents(),
+    channels: channelState(),
   };
 }
 

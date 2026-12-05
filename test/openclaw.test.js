@@ -17,7 +17,7 @@ process.env.OPENCLAW_STATE_DIR = path.join(root, 'elsewhere');
 const { DATA_DIR, IS_WIN, OPENCLAW_ENTRY, OPENCLAW_HOME, OPENCLAW_NODE } = await import('../src/main/paths.js');
 const {
   DEFAULT_OPENCLAW_PORT, OPENCLAW_CONFIG, OPENCLAW_MENU, localModelConfig, openclawAgent, openclawArgs, openclawEnvironment, openclawInstalled, openclawMode, openclawPort, openclawStatus,
-  prepareOpenclawPane,
+  addOpenclawAgent, openclawAgents, prepareOpenclawPane,
 } = await import('../src/main/openclaw.js');
 const { baseEnvironment, launchSpec, listAgents } = await import('../src/main/agents.js');
 const { newSession, sanitize, sessionExists, validSession } = await import('../src/main/workspace.js');
@@ -182,4 +182,23 @@ test('a second agent: chat and agent-scoped commands name the default one, since
   const status = openclawMode('status');
   assert.ok(status);
   assert.deepEqual(openclawArgs(status), ['status']);
+});
+
+test('the agents of the panel: the default one first, a named one for a chat, and what a new name may be', async () => {
+  const agents = (/** @type {Record<string, object>} */ entries) => writeFileSync(OPENCLAW_CONFIG, JSON.stringify({ agents: { entries } }));
+  agents({ helper: {}, writer: { default: true }, main: {} });
+  assert.deepEqual(openclawAgents(), [{ id: 'writer', isDefault: true }, { id: 'helper', isDefault: false }, { id: 'main', isDefault: false }]);
+  // A chat opened on an agent of the list goes to that agent; a name that is gone falls back to the default.
+  assert.equal(openclawAgent('helper'), 'helper');
+  assert.equal(openclawAgent('deleted'), 'writer');
+  const chat = await launchSpec({ agent: 'openclaw', session: 'eisa-0123abcd', profile: 'helper' }, root, { hermesModel: '' });
+  assert.deepEqual(chat.args.slice(-2), ['--session', 'agent:helper:eisa-0123abcd']);
+  // Before the first agent is written down there is the one OpenClaw starts with.
+  writeFileSync(OPENCLAW_CONFIG, JSON.stringify({}));
+  assert.deepEqual(openclawAgents(), [{ id: 'main', isDefault: true }]);
+
+  agents({ main: {}, helper: {} });
+  for (const bad of ['', 'Has Space', 'UPPER', '-starts-with-dash', 'x'.repeat(33), 'semi;colon', '../up']) await assert.rejects(addOpenclawAgent(bad, {}), /lowercase letters, digits/, bad);
+  await assert.rejects(addOpenclawAgent('helper', {}), /already/);
+  await assert.rejects(addOpenclawAgent(' main ', {}), /already/);
 });

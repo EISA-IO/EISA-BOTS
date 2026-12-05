@@ -124,6 +124,10 @@ export interface OllamaStatus {
 
 /** OpenClaw as Eisa Bots runs it (main/openclaw.js). */
 export interface OpenclawStatus {
+  /** Its agents, the default one first. */
+  agents: { id: string; isDefault: boolean }[];
+  /** Channels connected through the forms in the panel. */
+  channels: { telegram: boolean; whatsapp: boolean };
   installed: boolean;
   version?: string;
   /** Set up once: its config exists. */
@@ -267,6 +271,13 @@ export interface HydraBridge {
   openclawAutostart(on: boolean): Promise<OpenclawStatus>;
   /** Opens the Control UI in its own window, starting the gateway first when needed. */
   openclawDashboard(): Promise<void>;
+  /** Adds an OpenClaw agent (a separate assistant on the same gateway). */
+  openclawAgent(name: string): Promise<OpenclawStatus>;
+  /**
+   * The Telegram and WhatsApp forms, for Hermes or OpenClaw. op: telegram | approve | whatsapp | whatsapp-state |
+   * whatsapp-cancel | whatsapp-info.
+   */
+  messaging(op: string, request?: Record<string, unknown>): Promise<any>;
 
   /** Saves the open terminals; returns Codex/Hermes session ids found since the last save, by pane id. */
   saveWorkspace(workspace: Workspace): Promise<Record<number, string>>;

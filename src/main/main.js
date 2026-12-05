@@ -27,8 +27,9 @@ import {
 import { scheduleCleaning } from './janitor.js';
 import {
   ensureOpenclawGateway, ensureOpenclawShim, openclawAutostart, openclawDashboard, openclawStatus, prepareOpenclawPane, setOpenclawAutostart, setOpenclawModel,
-  setupOpenclaw, stopOpenclawGateway, stopOpenclawNow,
+  addOpenclawAgent, setupOpenclaw, stopOpenclawGateway, stopOpenclawNow,
 } from './openclaw.js';
+import { approvePairing, cancelWhatsapp, connectTelegram, startWhatsapp, whatsappInstalled, whatsappLinked, whatsappState } from './messaging.js';
 import { describe, log } from './crashlog.js';
 import {
   beginRun, endRun, findCodexSession, findHermesSession, newSession, sanitize, sessionExists, validSession, writeWorkspace,
@@ -637,6 +638,22 @@ function registerIpc() {
     return openclawStatus();
   });
   handle('openclaw:dashboard', () => showDashboard());
+  handle('openclaw:agent', async (/** @type {string} */ name) => {
+    await addOpenclawAgent(name, baseEnvironment());
+    return openclawStatus();
+  });
+  // The Telegram and WhatsApp forms (messaging.js), for Hermes or OpenClaw.
+  handle('messaging', (/** @type {string} */ op, /** @type {any} */ request) => {
+    switch (op) {
+      case 'telegram': return connectTelegram(request, baseEnvironment());
+      case 'approve': return approvePairing(request, baseEnvironment());
+      case 'whatsapp': return startWhatsapp(request, baseEnvironment());
+      case 'whatsapp-state': return whatsappState();
+      case 'whatsapp-cancel': return cancelWhatsapp();
+      case 'whatsapp-info': return { installed: whatsappInstalled(request.target === 'hermes' ? 'hermes' : 'openclaw'), linked: whatsappLinked(request.target === 'hermes' ? 'hermes' : 'openclaw') };
+      default: throw new Error(`Unknown messaging request: ${op}`);
+    }
+  });
 
   handle('clipboard:read', () => clipboard.readText());
   handle('clipboard:write', (/** @type {string} */ text) => clipboard.writeText(String(text)));
@@ -766,6 +783,7 @@ app.on('before-quit', (event) => {
   stopHeadroom();
   void stopOllama();
   stopOpenclawNow();
+  cancelWhatsapp();
   if (primary) {
     endRun();
     log('quit');

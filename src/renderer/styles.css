@@ -862,6 +862,23 @@ kbd {
 
 .oc-menu { display: grid; gap: 14px; }
 .openclaw-panel select { max-width: 300px; }
+.oc-more > summary { cursor: pointer; color: var(--muted); font: 600 12px var(--ui); padding: 2px 0; }
+.oc-more[open] > summary { margin-bottom: 8px; }
+.oc-more .oc-menu { margin-top: 12px; }
+.openclaw-panel .bot-list li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.openclaw-panel .bot-list em { margin-left: 6px; color: var(--faint); font-style: normal; font-size: 11px; }
+.hp-row input { flex: 1; min-width: 0; }
+.connect-form { width: min(480px, calc(100vw - 32px)); }
+.connect-form h2 { margin: 0; font: 600 14px var(--ui); color: var(--text); }
+.connect-body { display: grid; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.connect-body ol { margin: 0; padding-left: 18px; display: grid; gap: 4px; }
+.connect-body a { color: var(--accent); }
+.connect-body code { font: 12px var(--mono); color: var(--text); }
+.connect-body .connect-qr { justify-self: center; width: 264px; height: 264px; background: #fff; border-radius: 8px; padding: 8px; box-sizing: content-box; image-rendering: pixelated; }
+.connect-body .connect-wait { justify-self: center; padding: 28px 0; color: var(--text); }
+.connect-error { margin: 0; color: var(--attention); font-size: 12.5px; }
+.connect-actions { display: flex; align-items: center; gap: 8px; }
+.connect-actions .connect-gap { flex: 1; }
 .openclaw-panel .oc-lede { margin-top: 0; color: var(--muted); font-size: 12.5px; }
 .openclaw-panel .oc-risk { margin-bottom: 10px; color: var(--busy); }
 .openclaw-panel #openclaw-state.is-warn { color: var(--attention); }

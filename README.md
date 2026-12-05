@@ -240,10 +240,11 @@ The **OpenClaw** panel (top bar):
 | | |
 |---|---|
 | Gateway | Start and Stop, and whether it starts with Eisa Bots |
-| Model | A local model from Eisa's Ollama: the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts. Or **Cloud model**: OpenClaw's guided sign-in for Anthropic, OpenAI, OpenRouter, Google and others. The OpenRouter key saved in the Hermes panel is passed on to OpenClaw |
-| Chat | OpenClaw's terminal UI in a pane, each pane on a conversation of its own with the default agent; `/agent <name>` in the chat switches to another |
-| Control UI | OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, usage, logs and every setting |
-| Menu | One button per command, in six groups: set-up and models; messaging (add a channel, channel status, pairing requests, phone app code); agents and memory; skills and plugins (skills, plugins, hooks, MCP servers); automations and devices (automations, approvals, nodes, devices, browser); health and data (status, doctor, security audit, logs, back up, all commands) |
+| Model | The model in use, and **Change…**: a local model from Eisa's Ollama (the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts), any OpenRouter model with the key saved in the Hermes panel, a `provider/model` typed by hand, or OpenClaw's guided sign-in for Anthropic, OpenAI, Google and others. A change applies to chats opened after it; the gateway keeps running (a key saved in the Hermes panel while it runs is read at its next start) |
+| Talk to it | **Chat**: OpenClaw's terminal UI in a pane, each pane on a conversation of its own. **Control UI**: OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, usage, logs and every setting |
+| Agents | The agents of this gateway, the default one first, each with a Chat button; a name and **Add** makes a new one with its own workspace, memory and sessions (`data\openclaw\workspace\<name>`) |
+| Messaging | **Connect Telegram** and **Connect WhatsApp** (the forms below), **Other channels** (OpenClaw's own wizard for Discord, Slack, Signal and the rest), **Status**, and a line that says which of the two are set up |
+| All commands | Folded away: one button per command, in six groups: set-up and models; messaging (add a channel, channel status, pairing requests, phone app code); agents and memory; skills and plugins (skills, plugins, hooks, MCP servers); automations and devices (automations, approvals, nodes, devices, browser); health and data (status, doctor, security audit, logs, back up, all commands) |
 
 A menu button opens a shell pane that runs the command and stays open: the
 answer can be read, and any other `openclaw ...` command typed after it.
@@ -252,8 +253,8 @@ The same commands are in the command palette under OpenClaw. After a restart a
 chat pane comes back on its conversation; a menu pane comes back as a plain
 shell, so a backup or a wizard never runs a second time by itself.
 
-OpenClaw refuses two of them while its gateway runs: New agent and Memory
-("this command is offline-only"). Pressed with the gateway up, the button says
+OpenClaw refuses two of them while its gateway runs: its New agent wizard and
+Memory ("this command is offline-only"; the panel's own **Add** needs no stop). Pressed with the gateway up, the button says
 so; a second press stops the gateway and runs the command. The gateway stays
 stopped until you press Start or open Chat or the Control UI.
 
@@ -268,6 +269,48 @@ own instructions are about 21,000 tokens), later answers a few seconds. A
 second program that fills the GPU (an image generator, another Ollama with a
 model loaded) slows a 33 GB model to a crawl: one short answer took 700 s
 while one was running.
+
+## Telegram and WhatsApp
+
+Hermes and OpenClaw can each be written to from a phone. **Connect Telegram**
+and **Connect WhatsApp**, in the Hermes panel and in the OpenClaw panel (and in
+the command palette), are short forms instead of each tool's terminal wizard
+(`src/main/messaging.js`). The two assistants are separate: a bot or a phone
+connected to one is not connected to the other, and one Telegram bot can serve
+only one of them.
+
+**Telegram** asks for the bot token from @BotFather and, if you like, your own
+numeric Telegram id (@userinfobot tells it).
+
+- The token is checked with Telegram before anything is saved; a wrong one is
+  refused in the form with what Telegram said.
+- With your id, only you may write to the bot (OpenClaw: `dmPolicy
+  allowlist`; Hermes: `TELEGRAM_ALLOWED_USERS`, and the same chat as the home
+  channel for scheduled messages).
+- Without it, nobody is allowed yet: the first message to the bot is answered
+  with a pairing code, and the form's second step approves that code.
+- OpenClaw answers as soon as its gateway runs. Hermes answers while its
+  messaging gateway runs: the form ends with a **Run messaging gateway**
+  button (a pane; it stops when the pane is closed).
+
+**WhatsApp** asks for your own number and shows a QR code to scan with
+WhatsApp → Linked devices → Link a device. Only that number may write
+(Hermes also asks whether the number is your own, to chat with yourself, or a
+separate one for the bot). Closing the form ends the attempt.
+
+- The first use downloads the WhatsApp parts once, into the Eisa Bots folder:
+  about 65 MB for each assistant (OpenClaw's `@openclaw/whatsapp` plugin into
+  `data\openclaw\npm`, which took six minutes when measured; Hermes' bridge
+  packages into `runtime\hermes-agent\scripts\whatsapp-bridge`, seconds).
+- The linked session is a login: `data\openclaw\credentials\whatsapp` and
+  `data\eisa-hermes\whatsapp`. Whoever has those files can read and send
+  as that WhatsApp account.
+
+Proven in the app: both forms for both assistants up to the point a real
+account is needed (token refusals by shape and by Telegram, id and pairing-code
+refusals, the downloads, a QR code on screen for each assistant, the allowed
+number in the config). Not proven here, because it needs a real bot and a real
+phone: a message there and back, and the approval of a real pairing code.
 
 ## Claude Remote Control
 

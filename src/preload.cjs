@@ -46,6 +46,8 @@ const bridge = {
   openclawModel: (model) => ipcRenderer.invoke('openclaw:model', model),
   openclawAutostart: (on) => ipcRenderer.invoke('openclaw:autostart', on),
   openclawDashboard: () => ipcRenderer.invoke('openclaw:dashboard'),
+  openclawAgent: (name) => ipcRenderer.invoke('openclaw:agent', name),
+  messaging: (op, request) => ipcRenderer.invoke('messaging', op, request),
 
   saveWorkspace: (workspace) => ipcRenderer.invoke('workspace:save', workspace),
   spawn: (request) => ipcRenderer.invoke('pty:spawn', request),
