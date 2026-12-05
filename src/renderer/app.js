@@ -121,6 +121,7 @@ const ui = {
 /** Pane captions for the Hermes modes main/hermes.js knows. */
 const HERMES_MODE_LABELS = /** @type {Record<string, string>} */ ({
   gateway: 'Gateway · all bots', 'gateway-setup': 'Connect platforms', cron: 'Routines', setup: 'Hermes setup', doctor: 'Hermes doctor',
+  tools: 'Hermes tools', skills: 'Hermes skills', memory: 'Hermes memory', mcp: 'Hermes MCP', fallback: 'Backup model', status: 'Hermes status',
 });
 
 const app = {
@@ -571,7 +572,129 @@ function askLaunch(agent, hermes, preset) {
   });
 }
 
+// ---------------------------------------------------------------- settings
+//
+// The Settings block of the Hermes and OpenClaw panels: the few settings worth
+// a control of their own. Main knows where each is kept (HERMES_SETTINGS in
+// main/hermes.js, OPENCLAW_SETTINGS in main/openclaw.js); this is how they read.
+
+/**
+ * @typedef {object} SettingControl
+ * @property {string} id       The setting's id in main.
+ * @property {string} label
+ * @property {string} title    What it changes, as a tooltip.
+ * @property {[string, string][]} [options]  A select's values and captions; without them: an on/off switch.
+ * @property {string} [initial]  The value a setting nobody set shows as.
+ */
+
+/** @type {SettingControl[]} */
+const HERMES_CONTROLS = [
+  {
+    id: 'thinking', label: 'Thinking level',
+    title: 'How long a cloud model reasons before it answers. Lower is faster and cheaper. A local model takes its level from the Ollama panel.',
+    options: [['none', 'Off: answer at once'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', "Medium (Hermes' default)"], ['high', 'High'], ['xhigh', 'Extra high: think most']],
+  },
+  {
+    id: 'approvals', label: 'Before a risky command',
+    title: 'What happens before a command that could do damage (deleting files, changing the system). A terminal opened in Bypass mode never asks, whatever is chosen here.',
+    options: [['manual', 'Always ask me'], ['smart', 'Ask only when it looks risky (default)'], ['off', 'Never ask']],
+  },
+  {
+    id: 'personality', label: 'Personality',
+    title: 'A ready-made tone laid over the bot. "Its own" leaves the bot as its personality file describes it.',
+    options: [['none', 'Its own (default)'], ['helpful', 'Helpful'], ['concise', 'Concise'], ['technical', 'Technical'], ['creative', 'Creative'], ['teacher', 'Teacher'],
+      ['philosopher', 'Philosopher'], ['noir', 'Noir detective'], ['pirate', 'Pirate'], ['shakespeare', 'Shakespeare'], ['surfer', 'Surfer'], ['hype', 'Hype'],
+      ['kawaii', 'Kawaii'], ['catgirl', 'Catgirl'], ['uwu', 'Uwu']],
+  },
+  { id: 'memory', label: 'Remember across conversations', title: 'On (default): the bot keeps notes about your work and brings them into later conversations. Off: every conversation starts blank.' },
+  { id: 'checkpoints', label: 'Undo points for file changes', title: 'On: a snapshot is saved before the bot changes files, so /rollback in its chat undoes the change. Off (default).' },
+];
+
+/** @type {SettingControl[]} */
+const OPENCLAW_CONTROLS = [
+  {
+    id: 'thinking', label: 'Thinking level',
+    title: 'How long the model reasons before it answers, for new conversations. Lower is faster and cheaper.',
+    options: [['', "The model's own (default)"], ['off', 'Off: answer at once'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high: think most'], ['adaptive', 'Adaptive: the model decides']],
+  },
+  {
+    id: 'commands', label: 'Commands on this computer',
+    title: 'Whether the assistant may run commands here. Requests that wait for you are under All commands, Approvals, and in the Control UI.',
+    options: [['', "OpenClaw's default"], ['deny', 'Never run commands'], ['ask', 'Ask me first'], ['auto', 'Ask only when it looks risky'], ['full', 'Run freely']],
+  },
+  {
+    id: 'tools', label: 'Tools it may use',
+    title: 'A ready-made set of tools: everything, what coding needs, messaging only, or the bare minimum.',
+    options: [['', "OpenClaw's default"], ['full', 'Everything'], ['coding', 'Coding'], ['messaging', 'Messaging only'], ['minimal', 'Bare minimum']],
+  },
+  {
+    id: 'reset', label: 'Start a fresh conversation', initial: 'none',
+    title: 'When a chat forgets what was said and starts over by itself. /new in a chat always does it at once.',
+    options: [['none', 'Only when I say so (default)'], ['daily', 'Every day at 4:00'], ['idle', 'After 2 hours of silence']],
+  },
+  {
+    id: 'verbose', label: 'Show its work in chats', initial: 'off',
+    title: 'Whether replies on Telegram, WhatsApp and other channels also show the steps the assistant took.',
+    options: [['off', 'Answers only (default)'], ['on', 'Answers and tool steps'], ['full', 'Everything']],
+  },
+  { id: 'automations', label: 'Scheduled automations', title: 'On (default): scheduled tasks run. Off pauses every one of them until it is switched on again.' },
+];
+
+/**
+ * The rows of a Settings grid (.ol-options): a label, then a select or a switch.
+ * @param {string} prefix  Start of the controls' element ids.
+ * @param {SettingControl[]} controls
+ * @param {Record<string, string>} values  By setting id; '' or absent: nobody set it.
+ * @param {boolean} saving  A change is on its way: nothing else can change until it is saved.
+ */
+function settingRows(prefix, controls, values, saving) {
+  return controls.map((control) => {
+    const value = values[control.id] || control.initial || '';
+    const key = `${prefix}-${control.id}`;
+    const rest = `id="${key}" data-setting="${control.id}" title="${escapeHtml(control.title)}"${saving ? ' disabled' : ''}`;
+    const label = `<label for="${key}" title="${escapeHtml(control.title)}">${escapeHtml(control.label)}</label>`;
+    if (!control.options) {
+      const on = value !== 'false';
+      return `${label}<button class="switch${on ? ' is-on' : ''}" type="button" role="switch" aria-checked="${on}" ${rest}><i></i></button>`;
+    }
+    // A value set by hand that the list does not know stays visible.
+    const options = control.options.some(([known]) => known === value) ? control.options : [...control.options, /** @type {[string, string]} */ ([value, value])];
+    return `${label}<select ${rest}>${options.map(([known, caption]) =>
+      `<option value="${escapeHtml(known)}"${known === value ? ' selected' : ''}>${escapeHtml(caption)}</option>`).join('')}</select>`;
+  }).join('');
+}
+
+/**
+ * Reports each change made in a Settings grid: a select's new value, or a switch as "true" / "false".
+ * @param {HTMLElement} grid
+ * @param {(id: string, value: string) => void} changed
+ */
+function bindSettings(grid, changed) {
+  grid.addEventListener('change', (event) => {
+    const select = event.target;
+    if (select instanceof HTMLSelectElement && select.dataset.setting) changed(select.dataset.setting, select.value);
+  });
+  grid.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button.switch[data-setting]');
+    if (button instanceof HTMLButtonElement && button.dataset.setting) changed(button.dataset.setting, String(!button.classList.contains('is-on')));
+  });
+}
+
+/** @param {SettingControl[]} controls @param {string} id @param {string} value  What a saved change reads as. */
+function settingSaid(controls, id, value) {
+  const control = controls.find((known) => known.id === id);
+  const caption = control?.options?.find(([known]) => known === value)?.[1] ?? (value === 'false' ? 'off' : 'on');
+  return `${control?.label ?? id}: ${caption.replace(/ \(.*default\)$/, '')}`;
+}
+
 // ---------------------------------------------------------------- hermes
+
+/** The bot the Settings block is about. */
+let hermesFor = 'default';
+/** A Hermes setting is being saved (Hermes' own command takes a few seconds). */
+let hermesSaving = false;
+/** The bot whose row asks whether to delete it, or ''. */
+let botConfirm = '';
 
 /** @param {{ mode?: string, profile?: string }} hermes */
 function hermesLabel({ mode = 'chat', profile }) {
@@ -629,7 +752,16 @@ function renderHermes() {
   ui.hermesKeyState.textContent = keyText;
   ui.hermesKeyState.classList.toggle('is-missing', !keyUsable());
   ui.hermesKeyFile.textContent = key.file;
-  ui.botList.innerHTML = bots.map((b) => `
+  // The Delete that confirms sits where Chat was, not under the first Delete: a double click cannot reach it.
+  ui.botList.innerHTML = bots.map((b) => (b.name === botConfirm ? `
+    <li class="is-confirm" data-bot="${escapeHtml(b.name)}">
+      <div class="bot-who"><strong>Delete ${escapeHtml(b.title)} for good?</strong>
+        <p>Its memory, skills, conversations and routines are deleted too.</p></div>
+      <span class="bot-acts">
+        <button class="btn small danger" type="button" data-act="delete-now">Delete</button>
+        <button class="btn small" type="button" data-act="keep">Keep</button>
+      </span>
+    </li>` : `
     <li data-bot="${escapeHtml(b.name)}">
       <div class="bot-who"><strong>${escapeHtml(b.name === 'default' ? 'hermes' : b.title)}</strong>
         <code>@${escapeHtml(b.name === 'default' ? 'hermes' : b.name)}</code>
@@ -637,13 +769,73 @@ function renderHermes() {
       <span class="bot-acts">
         <button class="btn small" data-mode="bot" title="Open this bot's main chat (it keeps its history)">Chat</button>
         <button class="btn small" data-mode="cron" title="This bot's scheduled routines">Routines</button>
+        ${b.name === 'default' ? '' : '<button class="btn small" type="button" data-act="delete" title="Delete this bot with its memory, skills, conversations and routines">Delete</button>'}
       </span>
-    </li>`).join('');
+    </li>`)).join('');
+  renderHermesSettings();
+}
+
+/** The Settings block: the chosen bot's controls, and its model when it is not the primary bot. */
+function renderHermesSettings() {
+  const { bots } = app.hermes;
+  if (!bots.some((b) => b.name === hermesFor)) hermesFor = 'default';
+  const bot = bots.find((b) => b.name === hermesFor);
+  const picker = /** @type {HTMLSelectElement} */ (byId('hermes-for'));
+  picker.hidden = bots.length < 2;
+  picker.innerHTML = bots.map((b) => `<option value="${escapeHtml(b.name)}">${escapeHtml(b.name === 'default' ? 'hermes' : `${b.title} (@${b.name})`)}</option>`).join('');
+  picker.value = hermesFor;
+  // The primary bot's model is the Model section above.
+  byId('hermes-bot-model-row').hidden = hermesFor === 'default';
+  byId('hermes-bot-model').textContent = bot?.model || 'no model set';
+  byId('hermes-settings').innerHTML = bot ? settingRows('hermes-set', HERMES_CONTROLS, bot.settings, hermesSaving) : '';
+}
+
+/** @param {string} id @param {string} value */
+async function saveHermesSetting(id, value) {
+  if (hermesSaving) return;
+  hermesSaving = true;
+  renderHermesSettings();
+  try {
+    app.hermes = await hydra.hermesSetting({ bot: hermesFor, id, value });
+    toast(`${hermesFor === 'default' ? 'Hermes' : `@${hermesFor}`} · ${settingSaid(HERMES_CONTROLS, id, value)}`);
+  } catch (error) {
+    toast(errorText(error));
+  }
+  hermesSaving = false;
+  renderHermes();
+}
+
+/** Whether a terminal of this bot is open. @param {string} name  "default" for the primary bot. */
+const botOpen = (name) => [...app.panes.values()].some((pane) => pane.agent.id === 'hermes' && (pane.launch.profile ?? 'default') === name);
+
+/**
+ * Delete on a bot's row asks first, in the row itself.
+ * @param {string} act   delete (ask), delete-now (confirmed) or keep.
+ * @param {string} name
+ */
+async function botAct(act, name) {
+  if (act === 'delete') {
+    if (botOpen(name)) return toast(`Close @${name}'s terminals first, then delete it`);
+    botConfirm = name;
+    return renderHermes();
+  }
+  botConfirm = '';
+  renderHermes();
+  if (act !== 'delete-now') return;
+  toast(`Deleting bot ${name}…`);
+  try {
+    app.hermes = await hydra.deleteBot(name);
+    toast(`Bot ${name} deleted`);
+  } catch (error) {
+    toast(errorText(error));
+  }
+  renderHermes();
 }
 
 /** @param {boolean} [open] */
 function toggleHermes(open = ui.hermesPanel.hidden === true) {
   ui.hermesPanel.hidden = !open;
+  if (!open) botConfirm = '';
   ui.hermesBtn.classList.toggle('is-active', open);
   if (!open) return focusPane(app.focused);
   const anchor = ui.hermesBtn.getBoundingClientRect();
@@ -690,11 +882,33 @@ function bindHermes() {
     }
   });
   ui.botList.addEventListener('click', (event) => {
-    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode], button[data-act]');
     const row = button?.closest('li[data-bot]');
     if (!(button instanceof HTMLElement) || !(row instanceof HTMLElement)) return;
+    if (button.dataset.act) return void botAct(button.dataset.act, row.dataset.bot ?? '');
     toggleHermes(false);
     void spawnHermes(button.dataset.mode ?? 'bot', row.dataset.bot);
+  });
+  byId('hermes-for').addEventListener('change', (event) => {
+    hermesFor = /** @type {HTMLSelectElement} */ (event.target).value;
+    renderHermesSettings();
+  });
+  bindSettings(byId('hermes-settings'), (id, value) => void saveHermesSetting(id, value));
+  byId('hermes-bot-model-btn').addEventListener('click', () => {
+    const bot = app.hermes.bots.find((b) => b.name === hermesFor && b.name !== 'default');
+    if (!bot) return;
+    toggleHermes(false);
+    void openModelPicker(bot);
+  });
+  // Hermes' own pickers, as the bot the settings are about.
+  byId('hermes-tools').addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button');
+    if (!(button instanceof HTMLElement)) return;
+    if (button.id === 'hermes-soul') return void hydra.openSoul(hermesFor).catch((error) => toast(errorText(error)));
+    if (!button.dataset.mode) return;
+    const bot = hermesFor;
+    toggleHermes(false);
+    void spawnHermes(button.dataset.mode, bot);
   });
   byId('hermes-actions').addEventListener('click', (event) => {
     const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
@@ -713,8 +927,10 @@ function bindHermes() {
 // The panel for OpenClaw (main/openclaw.js): its gateway, its model, its chat
 // and Control UI, and one button for each command of its menu.
 
-/** What the panel is waiting for, shown on the control that started it. @type {'setup' | 'start' | 'stop' | 'model' | 'agent' | undefined} */
+/** What the panel is waiting for, shown on the control that started it. @type {'setup' | 'start' | 'stop' | 'model' | 'agent' | 'setting' | 'delete' | undefined} */
 let openclawBusy;
+/** The agent whose row asks whether to delete it, or ''. */
+let agentConfirm = '';
 
 /** @param {string} mode  A menu item's id. */
 const openclawItem = (mode) => app.openclaw?.menu.flatMap((group) => group.items).find((item) => item.id === mode);
@@ -763,7 +979,7 @@ function renderOpenclaw() {
   const starting = openclawBusy === 'start';
   ui.openclawBtn.title = `OpenClaw${s.version ? ` ${s.version}` : ''} · ${!s.configured ? 'not set up yet' : s.running ? `gateway running on port ${s.port}` : 'gateway stopped; starts when you open Chat or the Control UI'}`;
   ui.openclawSetup.hidden = s.configured;
-  for (const section of [ui.openclawGateway, ui.openclawModelSection, ui.openclawUse, ui.openclawAgentsSection, ui.openclawMessaging, ui.openclawMore]) section.hidden = !s.configured;
+  for (const section of [ui.openclawGateway, ui.openclawModelSection, byId('openclaw-settings-section'), ui.openclawUse, ui.openclawAgentsSection, ui.openclawMessaging, ui.openclawMore]) section.hidden = !s.configured;
   ui.openclawFolder.textContent = s.folder;
   ui.openclawSetupBtn.disabled = openclawBusy === 'setup';
   ui.openclawSetupBtn.textContent = openclawBusy === 'setup' ? 'Setting up… about a minute' : 'Set up';
@@ -780,9 +996,19 @@ function renderOpenclaw() {
   ui.openclawState.classList.toggle('is-warn', !s.model && !starting);
 
   ui.openclawModelName.textContent = openclawBusy === 'model' ? 'Saving…' : s.localModels.find((m) => m.id === s.local)?.label ?? (s.model || 'none chosen yet');
-  ui.openclawAgents.innerHTML = s.agents.map((a) => `
+  byId('openclaw-settings').innerHTML = settingRows('openclaw-set', OPENCLAW_CONTROLS, s.settings, openclawBusy === 'setting');
+  // As for a bot: the Delete that confirms is not under the first one.
+  ui.openclawAgents.innerHTML = s.agents.map((a) => (a.id === agentConfirm && !a.isDefault ? `
+    <li class="is-confirm"><span><strong>Delete ${escapeHtml(a.id)}?</strong><em>Its workspace and conversations go to the Recycle Bin.</em></span>
+      <span class="bot-acts">
+        <button class="btn small danger" type="button" data-act="delete-now" data-agent="${escapeHtml(a.id)}"${openclawBusy === 'delete' ? ' disabled' : ''}>${openclawBusy === 'delete' ? 'Deleting…' : 'Delete'}</button>
+        <button class="btn small" type="button" data-act="keep">Keep</button>
+      </span></li>` : `
     <li><span><code>${escapeHtml(a.id)}</code>${a.isDefault ? '<em>default</em>' : ''}</span>
-      <button class="btn small" type="button" data-agent="${escapeHtml(a.id)}" title="Open a chat with this agent">Chat</button></li>`).join('');
+      <span class="bot-acts">
+        <button class="btn small" type="button" data-agent="${escapeHtml(a.id)}" title="Open a chat with this agent">Chat</button>
+        ${a.isDefault ? '' : `<button class="btn small" type="button" data-act="delete" data-agent="${escapeHtml(a.id)}" title="Delete this agent; its workspace and conversations go to the Recycle Bin">Delete</button>`}
+      </span></li>`)).join('');
   byId('openclaw-agent-add').textContent = openclawBusy === 'agent' ? 'Adding…' : 'New agent';
   const off = (/** @type {string} */ channel) => pausedHere.includes(`openclaw:${channel}`);
   ui.openclawChannels.textContent = `Telegram: ${off('telegram') ? 'switched off on this computer' : s.channels.telegram ? 'set up' : 'not set up'} · WhatsApp: ${off('whatsapp') ? 'switched off on this computer' : s.channels.whatsapp ? 'linked' : 'not linked'}. A connected channel answers while the gateway runs.`;
@@ -799,6 +1025,7 @@ function renderOpenclaw() {
 /** @param {boolean} [open] */
 function toggleOpenclaw(open = ui.openclawPanel.hidden === true) {
   ui.openclawPanel.hidden = !open;
+  if (!open) agentConfirm = '';
   ui.openclawBtn.classList.toggle('is-active', open);
   if (!open) return focusPane(app.focused);
   const anchor = ui.openclawBtn.getBoundingClientRect();
@@ -897,9 +1124,14 @@ function bindOpenclaw() {
     else void openclawDo('start', () => hydra.openclawGateway(true), 'OpenClaw gateway running');
   });
   byId('openclaw-model-btn').addEventListener('click', () => { toggleOpenclaw(false); void openOpenclawModelPicker(); });
+  bindSettings(byId('openclaw-settings'), (id, value) => {
+    void openclawDo('setting', () => hydra.openclawSetting({ id, value }), `OpenClaw · ${settingSaid(OPENCLAW_CONTROLS, id, value)}`);
+  });
   ui.openclawAgents.addEventListener('click', (event) => {
-    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-agent]');
-    if (!(button instanceof HTMLElement) || !button.dataset.agent) return;
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-agent], button[data-act]');
+    if (!(button instanceof HTMLElement)) return;
+    if (button.dataset.act) return agentAct(button.dataset.act, button.dataset.agent ?? '');
+    if (!button.dataset.agent) return;
     toggleOpenclaw(false);
     void spawnOpenclaw('chat', app.openclaw?.agents.find((a) => a.id === button.dataset.agent && !a.isDefault)?.id);
   });
@@ -934,6 +1166,28 @@ function bindOpenclaw() {
   document.addEventListener('mousedown', (event) => {
     const target = /** @type {HTMLElement} */ (event.target);
     if (!ui.openclawPanel.hidden && !target.closest('#openclaw-panel, #openclaw-btn')) toggleOpenclaw(false);
+  });
+}
+
+/**
+ * Delete on an agent's row asks first, in the row itself.
+ * @param {string} act  delete (ask), delete-now (confirmed) or keep.
+ * @param {string} id
+ */
+function agentAct(act, id) {
+  if (act === 'delete') {
+    if ([...app.panes.values()].some((pane) => pane.agent.id === 'openclaw' && pane.launch.profile === id)) return toast(`Close the chat with ${id} first, then delete it`);
+    agentConfirm = id;
+    return renderOpenclaw();
+  }
+  if (act !== 'delete-now') {
+    agentConfirm = '';
+    return renderOpenclaw();
+  }
+  // The row says "Deleting…" until OpenClaw answers; a running gateway first lets the agent's work end.
+  void openclawDo('delete', () => hydra.openclawDeleteAgent(id), `Agent ${id} deleted`).finally(() => {
+    agentConfirm = '';
+    renderOpenclaw();
   });
 }
 
@@ -1523,19 +1777,21 @@ function bindOllama() {
 /** Price per million tokens, the way OpenRouter lists it. */
 const price = (/** @type {number} */ usd) => (usd === 0 ? 'free' : `$${usd < 0.1 ? usd.toFixed(3) : usd.toFixed(2)}`);
 
-async function openModelPicker() {
+/** @param {HermesStatus['bots'][number]} [bot]  A bot other than the primary one: the pick changes that bot's own model only. */
+async function openModelPicker(bot) {
   if (app.models.length === 0) {
     toast('Loading OpenRouter models…');
     app.models = await hydra.hermesModels();
     if (app.models.length === 0) toast('Could not load the model list; type a model id instead');
   }
-  const current = app.state.hermesModel;
+  const current = bot ? bot.model : app.state.hermesModel;
+  const setHermesModel = bot ? (/** @type {string} */ model) => setBotModel(bot.name, model) : setPrimaryModel;
   // Local Ollama models first: they cost nothing and need no key.
   const local = (app.agents.find((a) => a.id === 'hermes')?.models ?? []).map((m) => ({
     group: m.id === current ? 'Current' : 'Local', label: m.id, hint: 'Ollama, on this computer', run: () => void setHermesModel(m.id),
   }));
   palette.open('', {
-    placeholder: `Hermes model (now ${current}): search OpenRouter or type any model id…`,
+    placeholder: `${bot ? `@${bot.name}'s` : 'Hermes'} model (now ${current || 'none'}): search OpenRouter or type any model id…`,
     source: () => [...local, ...[...app.models]
       .sort((a, b) => Number(b.id === current) - Number(a.id === current))
       .map((m) => ({
@@ -1550,8 +1806,20 @@ async function openModelPicker() {
   });
 }
 
+/** @param {string} name @param {string} model */
+async function setBotModel(name, model) {
+  toast(`Saving @${name}'s model…`);
+  try {
+    app.hermes = await hydra.setBotModel({ bot: name, model });
+    renderHermes();
+    toast(`@${name} now runs on ${model}: its next conversation uses it`);
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
 /** @param {string} model */
-async function setHermesModel(model) {
+async function setPrimaryModel(model) {
   try {
     const result = await hydra.setHermesModel(model);
     app.state = result.state;

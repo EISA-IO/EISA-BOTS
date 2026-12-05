@@ -15,7 +15,7 @@ import { ELEVATED_FLAG, ensureUserGateway, isElevated, relaunchElevated, startGa
 import { ensureSeoCmdShim } from './seo-shim.js';
 import { baseEnvironment, launchSpec, listAgents } from './agents.js';
 import {
-  applyHermesModel, createBot, ensureHermesTools, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModel, openRouterModels, setOpenRouterKey, syncBotKeys, tuneForModel,
+  BOT_NAME, applyHermesModel, botModel, createBot, deleteBot, ensureHermesTools, hermesSettings, setHermesSetting, soulFile, ensureLocalReasoning, ensureOllamaProvider, listBots, ollamaProfiles, openRouterKeyStatus, openRouterModel, openRouterModels, setOpenRouterKey, syncBotKeys, tuneForModel,
 } from './hermes.js';
 import { PtyHost, MAX_TERMINALS } from './pty-host.js';
 import { DEFAULT_OPENROUTER_MODEL, OPENROUTER_PREFIX, readLiteState, writeLiteState } from './settings.js';
@@ -28,7 +28,7 @@ import {
 import { scheduleCleaning } from './janitor.js';
 import {
   ensureOpenclawGateway, ensureOpenclawShim, openclawAutostart, openclawDashboard, openclawStatus, prepareOpenclawPane, setOpenclawAutostart, setOpenclawModel,
-  addOpenclawAgent, setupOpenclaw, stopOpenclawGateway, stopOpenclawNow,
+  addOpenclawAgent, deleteOpenclawAgent, openclawTrash, setOpenclawSetting, setupOpenclaw, stopOpenclawGateway, stopOpenclawNow,
 } from './openclaw.js';
 import { approvePairing, cancelWhatsapp, connectTelegram, startWhatsapp, whatsappInstalled, whatsappLinked, whatsappState } from './messaging.js';
 import { describe, log } from './crashlog.js';
@@ -579,6 +579,36 @@ function registerIpc() {
     await createBot(String(bot?.name ?? ''), String(bot?.title ?? ''), String(bot?.description ?? ''), baseEnvironment());
     return hermesStatus();
   });
+  handle('hermes:deleteBot', async (/** @type {string} */ name) => {
+    await deleteBot(String(name), baseEnvironment());
+    log(`hermes: bot ${name} deleted`);
+    return hermesStatus();
+  });
+  // The panel's controls (HERMES_SETTINGS), for the primary bot or a named one.
+  handle('hermes:setting', async (/** @type {{ bot?: string, id: string, value: string }} */ change) => {
+    await setHermesSetting(String(change?.id), String(change?.value), botProfile(change?.bot), baseEnvironment());
+    return hermesStatus();
+  });
+  // A bot's own model; the primary bot's is "hermes:setModel", which new chat terminals follow too.
+  handle('hermes:botModel', async (/** @type {{ bot: string, model: string }} */ change) => {
+    const bot = botProfile(change?.bot);
+    const model = String(change?.model ?? '');
+    if (!bot) throw new Error('Pick a bot.');
+    if (!MODEL_ID.test(model)) throw new Error('Not a model id.');
+    const env = baseEnvironment();
+    if (model.startsWith(OLLAMA_PREFIX)) {
+      const local = await prepareModel(model, env);
+      await hermesOnLocal(local, bot, env);
+      await applyHermesModel(OLLAMA_PREFIX + local.model, env, bot);
+    } else {
+      await applyHermesModel(model, env, bot);
+    }
+    return hermesStatus();
+  });
+  handle('hermes:soul', async (/** @type {string | undefined} */ bot) => {
+    const failed = await shell.openPath(soulFile(botProfile(bot)));
+    if (failed) throw new Error(failed);
+  });
 
   handle('pty:spawn', async (/** @type {import('./agents.js').SpawnRequest & { folder?: string, cols: number, rows: number }} */ request) => {
     // A restored or restarted terminal goes back to its own folder; a new one
@@ -729,6 +759,15 @@ function registerIpc() {
     await addOpenclawAgent(name, baseEnvironment());
     return openclawStatus();
   });
+  handle('openclaw:deleteAgent', async (/** @type {string} */ id) => {
+    // What OpenClaw's own delete leaves on disk goes to the Recycle Bin, where it can be got back.
+    await deleteOpenclawAgent(String(id), baseEnvironment(), (folder) => shell.trashItem(folder));
+    return openclawStatus();
+  });
+  handle('openclaw:setting', async (/** @type {{ id: string, value: string }} */ change) => {
+    await setOpenclawSetting(String(change?.id), String(change?.value ?? ''), baseEnvironment());
+    return openclawStatus();
+  });
   // The Telegram and WhatsApp forms (messaging.js), for Hermes or OpenClaw.
   handle('messaging', (/** @type {string} */ op, /** @type {any} */ request) => {
     switch (op) {
@@ -816,9 +855,16 @@ async function hermesOnLocal(local, profile, env) {
   await tuneForModel(true, profile, env);
 }
 
-/** What the Hermes panel shows: the key's presence (never the key) and the bots. */
+/** What the Hermes panel shows: the key's presence (never the key) and the bots, each with its model and settings. */
 async function hermesStatus() {
-  return { key: await openRouterKeyStatus(), bots: listBots() };
+  return { key: await openRouterKeyStatus(), bots: listBots().map((bot) => ({ ...bot, model: botModel(bot.name), settings: hermesSettings(bot.name) })) };
+}
+
+/** The profile a request from the page is about: undefined for the primary bot. @param {unknown} bot */
+function botProfile(bot) {
+  if (bot === undefined || bot === null || bot === '' || bot === 'default') return undefined;
+  if (typeof bot !== 'string' || !BOT_NAME.test(bot)) throw new Error('Not a bot name.');
+  return bot;
 }
 
 app.on('second-instance', () => {
@@ -849,6 +895,8 @@ app.whenReady().then(() => {
   void ensureHeadroom();
   scheduleCleaning();
   // The gateway is what receives messages from connected channels and runs automations: the user can have it start with the app.
+  // What OpenClaw deleted while its gateway held the files (openclawTrash): the gateway is not running yet.
+  for (const folder of openclawTrash()) void shell.trashItem(folder).catch((error) => log(`openclaw: ${folder} not moved to the Recycle Bin ${describe(error)}`));
   if (openclawAutostart()) void ensureOpenclawGateway(baseEnvironment()).catch((error) => log(`openclaw: autostart failed ${describe(error)}`));
   try {
     ensureSeoCmdShim(CLAUDE_DIR);

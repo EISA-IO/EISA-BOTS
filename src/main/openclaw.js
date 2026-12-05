@@ -191,6 +191,29 @@ function said(error) {
   return text.slice(-3).join(' ').trim() || describe(error).split('\n')[0];
 }
 
+/** What a gateway says while it runs but does not take changes yet (measured: the first minute after it starts answering). */
+const NOT_READY = /not applied to the active Gateway|startup preparation|owner or requester changed/i;
+
+/**
+ * Runs a change, and again every few seconds while the gateway answers that
+ * it is not ready for one. Any other failure is the caller's at once.
+ * @template T
+ * @param {() => Promise<T>} change
+ * @param {number} [pause]  Milliseconds between tries.
+ * @returns {Promise<T>}
+ */
+export async function whenGatewayReady(change, pause = 8000) {
+  for (let tries = 1; ; tries += 1) {
+    try {
+      return await change();
+    } catch (error) {
+      const told = /** @type {{ message?: string, stderr?: string, stdout?: string }} */ (error);
+      if (tries >= 8 || !NOT_READY.test(`${told?.message ?? ''} ${told?.stderr ?? ''} ${told?.stdout ?? ''}`)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, pause));
+    }
+  }
+}
+
 // For messaging.js, which runs channel commands of its own.
 export { openclaw as openclawCli, said as openclawSaid, patchConfig as patchOpenclawConfig };
 
@@ -304,12 +327,160 @@ export async function addOpenclawAgent(name, shared) {
   if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(id)) throw new Error('An agent name is lowercase letters, digits, - and _, without spaces.');
   if (openclawAgents().some((agent) => agent.id === id)) throw new Error(`There is an agent named ${id} already.`);
   try {
-    await openclaw(['agents', 'add', id, '--non-interactive', '--workspace', path.join(OPENCLAW_HOME, 'workspace', id), '--json'], shared, 300_000);
+    // Next to the first agent's workspace, not inside it: an agent sees only its own, and OpenClaw can remove it with the agent.
+    await whenGatewayReady(() => openclaw(['agents', 'add', id, '--non-interactive', '--workspace', path.join(OPENCLAW_HOME, `workspace-${id}`), '--json'], shared, 300_000));
   } catch (error) {
     // A busy gateway can save the agent and still not confirm it took it; it reads the saved config by itself.
     if (!openclawAgents().some((agent) => agent.id === id)) throw new Error(`OpenClaw did not add the agent: ${said(error)}`);
   }
   log(`openclaw: agent ${id} added`);
+}
+
+/**
+ * Deletes an agent. OpenClaw's own command takes it out of the config with its
+ * routing and scheduled tasks; the folders that command leaves behind
+ * (agentLeftovers) go to the computer's Recycle Bin; then the command runs
+ * once more, because OpenClaw keeps the name taken ("deletion cleanup is still
+ * pending") until it has seen those folders gone. The agent that answers by
+ * default stays: something has to answer.
+ * @param {string} id
+ * @param {Record<string, string>} shared
+ * @param {(folder: string) => Promise<void>} discard  Moves a folder to the Recycle Bin.
+ */
+export async function deleteOpenclawAgent(id, shared, discard) {
+  const agent = openclawAgents().find((known) => known.id === id);
+  if (!openclawConfigured() || !agent) throw new Error(`There is no agent named ${id}.`);
+  if (agent.isDefault) throw new Error('The default agent cannot be deleted.');
+  const workspace = readConfig()?.agents?.entries?.[id]?.workspace;
+  try {
+    await whenGatewayReady(() => openclaw(['agents', 'delete', id, '--force', '--json'], shared, 300_000));
+  } catch (error) {
+    // As with adding one: a busy gateway can do it and still not confirm.
+    if (openclawAgents().some((known) => known.id === id)) throw new Error(`OpenClaw did not delete the agent: ${said(error)}`);
+  }
+  log(`openclaw: agent ${id} deleted`);
+  const stuck = [];
+  for (const folder of agentLeftovers(id, typeof workspace === 'string' ? workspace : '')) {
+    try {
+      await discard(folder);
+    } catch (error) {
+      stuck.push(folder);
+      log(`openclaw: ${folder} not moved to the Recycle Bin ${describe(error)}`);
+    }
+  }
+  // Nothing to do when the first run finished its own cleanup: then it says the agent is unknown.
+  await openclaw(['agents', 'delete', id, '--force', '--json'], shared, 120_000).catch(() => undefined);
+  // A running gateway still holds files it moved there; then the folder waits for the next start of Eisa Bots.
+  for (const folder of openclawTrash()) await discard(folder).catch(() => log(`openclaw: ${folder} is in use; it goes to the Recycle Bin at the next start`));
+  if (stuck.length > 0) throw new Error(`Agent ${id} is deleted, but its files could not be moved to the Recycle Bin. Delete them by hand: ${stuck.join(', ')}`);
+}
+
+/**
+ * What OpenClaw's delete leaves of an agent in its folder. Measured on
+ * Windows (2026.12.3) with the gateway stopped: the agent's state folder
+ * cannot be moved while the command that deletes it still holds it open, and
+ * a workspace inside another agent's is kept. (A running gateway moves
+ * everything itself.) The caller sends these to the computer's Recycle Bin.
+ * @param {string} id         The deleted agent.
+ * @param {string} workspace  Its workspace before the delete, or ''.
+ * @returns {string[]}
+ */
+export function agentLeftovers(id, workspace) {
+  const config = readConfig();
+  /** @param {string} parent @param {string} child  Whether child is parent or inside it. */
+  const within = (parent, child) => {
+    const rel = path.relative(parent, child);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
+  const inUse = [config?.agents?.defaults?.workspace, ...Object.values(config?.agents?.entries ?? {}).map((entry) => entry?.workspace)]
+    .filter((dir) => typeof dir === 'string' && dir).map((dir) => path.resolve(dir));
+  const left = [path.join(OPENCLAW_HOME, 'agents', id)];
+  // Its workspace only when it is a folder of this install that no remaining agent works in.
+  const own = workspace ? path.resolve(workspace) : '';
+  if (own && own !== path.resolve(OPENCLAW_HOME) && within(OPENCLAW_HOME, own) && !inUse.some((dir) => within(own, dir))) left.push(own);
+  return left.filter((dir) => existsSync(dir));
+}
+
+/**
+ * The trash folder of OpenClaw's own: what it deletes it moves into
+ * data/.Trash, where it would stay for good. Answered only while everything in
+ * it is OpenClaw's, so it can go to the computer's Recycle Bin whole.
+ * @returns {string[]} The folder, or nothing.
+ */
+export function openclawTrash() {
+  const trash = path.join(DATA_DIR, '.Trash');
+  try {
+    return readdirSync(trash).every((entry) => entry.startsWith('.fs-safe-trash-')) ? [trash] : [];
+  } catch {
+    return []; // OpenClaw made no trash folder.
+  }
+}
+
+// ---------------------------------------------------------------- settings
+
+/**
+ * The OpenClaw settings the panel offers as plain controls: one path of
+ * openclaw.json each, written through `config patch`. An empty value removes
+ * the path, which leaves the choice to OpenClaw.
+ * more: written with a value, for a mode that needs a second setting.
+ */
+export const OPENCLAW_SETTINGS = /** @type {Record<string, { path: string, values: string[], flag?: boolean, more?: Record<string, object> }>} */ ({
+  thinking: { path: 'agents.defaults.thinkingDefault', values: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'adaptive'] },
+  commands: { path: 'tools.exec.mode', values: ['deny', 'ask', 'auto', 'full'] },
+  tools: { path: 'tools.profile', values: ['minimal', 'messaging', 'coding', 'full'] },
+  reset: { path: 'session.reset.mode', values: ['none', 'daily', 'idle'], more: { daily: { session: { reset: { atHour: 4 } } }, idle: { session: { reset: { idleMinutes: 120 } } } } },
+  verbose: { path: 'agents.defaults.verboseDefault', values: ['off', 'on', 'full'] },
+  automations: { path: 'cron.enabled', values: ['true', 'false'], flag: true },
+});
+
+/** The value at a dotted path of the config, as text; '' when it is not set. @param {any} config @param {string} at */
+const settingAt = (config, at) => {
+  const value = at.split('.').reduce((node, key) => (node && typeof node === 'object' ? node[key] : undefined), config);
+  return value === undefined || value === null || typeof value === 'object' ? '' : String(value);
+};
+
+/** @returns {Record<string, string>} Each setting as the config has it; '' while OpenClaw decides. */
+export function openclawSettings() {
+  const config = readConfig();
+  return Object.fromEntries(Object.entries(OPENCLAW_SETTINGS).map(([id, setting]) => [id, settingAt(config, setting.path)]));
+}
+
+/**
+ * The patch that writes one setting.
+ * @param {string} id     Key of OPENCLAW_SETTINGS.
+ * @param {string} value  One of its values, or '' for OpenClaw's own choice.
+ */
+export function settingPatch(id, value) {
+  const setting = Object.hasOwn(OPENCLAW_SETTINGS, id) ? OPENCLAW_SETTINGS[id] : undefined;
+  if (!setting || (value !== '' && !setting.values.includes(value))) throw new Error('Not an OpenClaw setting.');
+  const written = value === '' ? null : setting.flag ? value === 'true' : value;
+  const keys = setting.path.split('.');
+  /** @type {Record<string, any>} */
+  const patch = {};
+  let node = patch;
+  for (const key of keys.slice(0, -1)) node = node[key] = {};
+  node[/** @type {string} */ (keys.at(-1))] = written;
+  return merge(patch, setting.more?.[value] ?? {});
+}
+
+/** @param {Record<string, any>} into @param {Record<string, any>} from */
+function merge(into, from) {
+  for (const [key, value] of Object.entries(from)) {
+    into[key] = value && typeof value === 'object' && into[key] && typeof into[key] === 'object' ? merge(into[key], value) : value;
+  }
+  return into;
+}
+
+/**
+ * @param {string} id
+ * @param {string} value
+ * @param {Record<string, string>} shared
+ */
+export async function setOpenclawSetting(id, value, shared) {
+  if (!openclawConfigured()) throw new Error('Set OpenClaw up first.');
+  const patch = settingPatch(id, value);
+  await whenGatewayReady(() => patchConfig(patch, shared));
+  log(`openclaw: ${OPENCLAW_SETTINGS[id].path} = ${value || '(its own choice)'}`);
 }
 
 /** Which of the two channels the forms set up are connected. */
@@ -635,6 +806,7 @@ export const openclawAutostart = () => readHydraSettings().get('openclawStart') 
  * @property {string} folder        Where its state lives, relative to the Eisa Bots folder.
  * @property {{ id: string, isDefault: boolean }[]} agents   Its agents, the default one first.
  * @property {{ telegram: boolean, whatsapp: boolean }} channels   Connected through the forms in the panel.
+ * @property {Record<string, string>} settings   The panel's controls (OPENCLAW_SETTINGS); '' while OpenClaw decides.
  */
 
 /** @returns {Promise<OpenclawStatus>} */
@@ -655,6 +827,7 @@ export async function openclawStatus() {
     folder: path.join('data', path.basename(OPENCLAW_HOME)),
     agents: openclawAgents(),
     channels: channelState(),
+    settings: openclawSettings(),
   };
 }
 

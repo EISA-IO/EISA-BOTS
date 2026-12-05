@@ -42,6 +42,12 @@ export const HERMES_MODES = {
   cron: 'Routines',
   setup: 'Setup',
   doctor: 'Doctor',
+  tools: 'Tools',
+  skills: 'Skills',
+  memory: 'Memory',
+  mcp: 'MCP servers',
+  fallback: 'Backup model',
+  status: 'Status',
 };
 
 /**
@@ -114,6 +120,19 @@ export function hermesArgs(mode, { profile, model, perm, resume }) {
       return [...base, 'setup'];
     case 'doctor':
       return [...base, 'doctor'];
+    // Hermes' own pickers, for the bot the panel's settings are about.
+    case 'tools':
+      return [...base, 'tools'];
+    case 'skills':
+      return [...base, 'skills', 'config'];
+    case 'memory':
+      return [...base, 'memory', 'setup'];
+    case 'mcp':
+      return [...base, 'mcp', 'list'];
+    case 'fallback':
+      return [...base, 'fallback', 'add'];
+    case 'status':
+      return [...base, 'status'];
     default:
       throw new Error(`Unknown Hermes mode: ${mode}`);
   }
@@ -199,12 +218,21 @@ export { hermes as hermesCli };
  * (cloned from it) and the default gateway start on it too.
  * @param {string} model
  * @param {Record<string, string>} env
+ * @param {string} [profile]  A Bot instead of the primary profile: only that Bot changes.
  */
-export async function applyHermesModel(model, env) {
+export async function applyHermesModel(model, env, profile) {
   mkdirSync(HERMES_HOME, { recursive: true });
   const local = model.startsWith(OLLAMA_PREFIX);
-  await hermes(['config', 'set', 'model.provider', local ? OLLAMA_PROVIDER : 'openrouter'], env);
-  await hermes(['config', 'set', 'model.default', local ? model.slice(OLLAMA_PREFIX.length) : model], env);
+  const base = profileArgs(profile);
+  await hermes([...base, 'config', 'set', 'model.provider', local ? OLLAMA_PROVIDER : 'openrouter'], env);
+  await hermes([...base, 'config', 'set', 'model.default', local ? model.slice(OLLAMA_PREFIX.length) : model], env);
+}
+
+/** "-p <bot>" for a Hermes command about a Bot that exists; nothing for the primary one. @param {string} [profile] */
+function profileArgs(profile) {
+  if (profile === undefined || profile === 'default') return [];
+  if (!BOT_NAME.test(profile) || !listBots().some((bot) => bot.name === profile)) throw new Error(`There is no bot named ${profile}.`);
+  return ['-p', profile];
 }
 
 /** @param {string} [profile] */
@@ -674,4 +702,99 @@ function markBot(file, title) {
   if (/^ui_meta:/m.test(text)) return;
   const block = `ui_meta:\n  hermes-bots:\n    title: ${JSON.stringify(title.slice(0, 80))}\n`;
   writeFileSync(file, `${text}${text && !text.endsWith('\n') ? '\n' : ''}${block}`, 'utf8');
+}
+
+// ---------------------------------------------------------------- settings
+
+/**
+ * The Hermes settings the panel offers as plain controls: one key of a
+ * profile's config.yaml each, written with Hermes' own `config set`.
+ * values: what a control may send; initial: what Hermes does while the key is
+ * not in the file.
+ */
+export const HERMES_SETTINGS = /** @type {Record<string, { key: string, values: string[], initial: string }>} */ ({
+  thinking: { key: 'agent.reasoning_effort', values: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'], initial: 'medium' },
+  approvals: { key: 'approvals.mode', values: ['manual', 'smart', 'off'], initial: 'smart' },
+  personality: {
+    key: 'display.personality',
+    values: ['none', 'helpful', 'concise', 'technical', 'creative', 'teacher', 'kawaii', 'catgirl', 'pirate', 'shakespeare', 'surfer', 'noir', 'uwu', 'philosopher', 'hype'],
+    initial: 'none',
+  },
+  memory: { key: 'memory.memory_enabled', values: ['true', 'false'], initial: 'true' },
+  checkpoints: { key: 'checkpoints.enabled', values: ['true', 'false'], initial: 'false' },
+});
+
+/**
+ * A bot's settings as its config has them now.
+ * @param {string} [profile]
+ * @returns {Record<string, string>}
+ */
+export function hermesSettings(profile) {
+  return Object.fromEntries(Object.entries(HERMES_SETTINGS).map(([id, setting]) => {
+    const raw = (configValue(profile, setting.key) ?? '').toLowerCase();
+    // Hermes reads a thinking level of false as "do not think".
+    const value = id === 'thinking' && ['false', 'none', 'disabled'].includes(raw) ? 'none' : raw;
+    return [id, value || setting.initial];
+  }));
+}
+
+/**
+ * @param {string} id      Key of HERMES_SETTINGS.
+ * @param {string} value   One of its values.
+ * @param {string | undefined} profile
+ * @param {Record<string, string>} env
+ */
+export async function setHermesSetting(id, value, profile, env) {
+  const setting = Object.hasOwn(HERMES_SETTINGS, id) ? HERMES_SETTINGS[id] : undefined;
+  if (!setting || !setting.values.includes(value)) throw new Error('Not a Hermes setting.');
+  mkdirSync(HERMES_HOME, { recursive: true });
+  // `config set` stores "none" as an empty value, which Hermes reads as its default level.
+  const written = id === 'thinking' && value === 'none' ? 'false' : value;
+  await hermes([...profileArgs(profile), 'config', 'set', setting.key, written], env);
+  if (hermesSettings(profile)[id] !== value) throw new Error(`Hermes did not keep the setting (${setting.key}).`);
+}
+
+/**
+ * The model a bot's own config names, the way the pickers spell it
+ * ("ollama:<name>" for a local one), or '' before Hermes wrote one.
+ * @param {string} [profile]
+ */
+export function botModel(profile) {
+  const model = configValue(profile, 'model.default') ?? '';
+  return model && configValue(profile, 'model.provider') === OLLAMA_PROVIDER ? OLLAMA_PREFIX + model : model;
+}
+
+/**
+ * The file that says who a bot is, in its own words (Hermes reads it at the
+ * start of every conversation). Hermes writes the first one itself.
+ * @param {string} [profile]
+ */
+export function soulFile(profile) {
+  const named = profileArgs(profile).length > 0;
+  const file = path.join(HERMES_HOME, ...(named ? ['profiles', String(profile)] : []), 'SOUL.md');
+  if (!existsSync(file)) throw new Error('Hermes writes this file the first time the bot runs: open its chat once, then try again.');
+  return file;
+}
+
+/**
+ * Deletes a Bot for good with Hermes' own command: its folder (memory,
+ * skills, conversations, routines) and its place in the messaging gateway.
+ * The primary bot is Hermes itself and stays.
+ * @param {string} name
+ * @param {Record<string, string>} env
+ */
+export async function deleteBot(name, env) {
+  if (name === 'default') throw new Error('The primary bot is Hermes itself and cannot be deleted.');
+  profileArgs(name);
+  let failure;
+  try {
+    await hermes(['profile', 'delete', name, '--yes'], env);
+  } catch (error) {
+    failure = error;
+  }
+  if (existsSync(path.join(HERMES_HOME, 'profiles', name))) {
+    const said = String(/** @type {{ stderr?: string }} */ (failure)?.stderr ?? '').trim().split(/\r?\n/).pop() ?? '';
+    throw new Error(`Hermes did not delete ${name}${said ? `: ${said}` : ''}. Close its terminals and try again.`);
+  }
+  return listBots();
 }

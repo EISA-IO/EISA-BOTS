@@ -67,6 +67,39 @@ command palette. When the window is too narrow for all of it, the agent names
 give way to their icons, then the saved number to its dots (`fitBar` in
 `renderer/app.js`): nothing is ever cut off.
 
+### Hermes: bots and their settings
+
+The **Hermes** panel lists the bots (a bot is a Hermes profile: its own memory,
+skills, conversations, routines and model). Each has **Chat** and
+**Routines**; every bot but the primary one has **Delete**. Delete asks in the
+row itself (**Delete** / **Keep**), is refused while that bot has a terminal
+open, and then runs Hermes' own `hermes profile delete`: the bot's folder is
+removed for good (about 4 s), not sent to the Recycle Bin.
+
+**Settings** holds the few Hermes settings worth a control, for the bot picked
+in its heading (the picker appears with the second bot):
+
+| Control | Hermes setting | Choices |
+|---|---|---|
+| Model (bots other than the primary one) | `model.provider`, `model.default` | a local model or any OpenRouter model, same picker as the primary bot |
+| Thinking level | `agent.reasoning_effort` | off, minimal, low, medium (Hermes' default), high, extra high. Off is written as `false`: `hermes config set` stores "none" as an empty value, which Hermes reads as its default |
+| Before a risky command | `approvals.mode` | always ask, ask only when it looks risky (default), never ask. A terminal opened in Bypass mode never asks |
+| Personality | `display.personality` | its own (default) or one of Hermes' 14 ready-made tones |
+| Remember across conversations | `memory.memory_enabled` | on (default) / off |
+| Undo points for file changes | `checkpoints.enabled` | off (default) / on; `/rollback` in a chat undoes a change |
+
+Each is written with `hermes config set` into that bot's own config (a few
+seconds) and read back. A local model takes its thinking level from the Ollama
+panel instead. Below them, buttons open Hermes' own screens in a pane, as the
+same bot: **Tools** (what it can do, per platform), **Skills**, **Memory
+service**, **MCP servers**, **Backup model** (the model it falls back to), and
+**Edit personality file** (the bot's `SOUL.md`, in the computer's editor).
+**Status** and **Doctor** are under Messaging and upkeep.
+
+Chosen from Hermes' and OpenClaw's own documentation and release notes
+(December 2026). Left out on purpose: Hermes' session-reset setting (removed
+from Hermes itself; a plugin now) and smart model routing (removed).
+
 ### Models
 
 Each tool runs on its maker's own model by default: Claude and Codex on their
@@ -346,8 +379,9 @@ The **OpenClaw** panel (top bar):
 |---|---|
 | Gateway | Start and Stop, and whether it starts with Eisa Bots |
 | Model | The model in use, and **Change…**: a local model from Eisa's Ollama (the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts), any OpenRouter model with the key saved in the Hermes panel (the default one, which **Set up** starts on, comes first), a `provider/model` typed by hand, or OpenClaw's guided sign-in for Anthropic, OpenAI, Google and others. A change applies to chats opened after it; the gateway keeps running (a key saved in the Hermes panel while it runs is read at its next start) |
+| Settings | Six controls, written with OpenClaw's own `config patch` (a running gateway takes them up by itself; the first choice of the first three hands the decision back to OpenClaw by removing the key): **Thinking level** (`agents.defaults.thinkingDefault`), **Commands on this computer** (`tools.exec.mode`: never, ask first, ask only when risky, run freely), **Tools it may use** (`tools.profile`: everything, coding, messaging only, bare minimum), **Start a fresh conversation** (`session.reset`: only when asked, every day at 4:00, after 2 hours of silence), **Show its work in chats** (`agents.defaults.verboseDefault`), **Scheduled automations** (`cron.enabled`) |
 | Talk to it | **Chat**: OpenClaw's terminal UI in a pane, each pane on a conversation of its own. **Control UI**: OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, usage, logs and every setting |
-| Agents | The agents of this gateway, the default one first, each with a Chat button; a name and **Add** makes a new one with its own workspace, memory and sessions (`data\openclaw\workspace\<name>`) |
+| Agents | The agents of this gateway, the default one first, each with a Chat button; a name and **New agent** makes a new one with its own workspace, memory and sessions (`data\openclaw\workspace-<name>`, beside the first agent's workspace, not inside it). Every agent but the default one has **Delete**, which asks in the row (**Delete** / **Keep**) |
 | Messaging | **Connect Telegram** and **Connect WhatsApp** (the forms below), **Other channels** (OpenClaw's own wizard for Discord, Slack, Signal and the rest), **Status**, and a line that says which of the two are set up |
 | All commands | Folded away: one button per command, in six groups: set-up and models; messaging (add a channel, channel status, pairing requests, phone app code); agents and memory; skills and plugins (skills, plugins, hooks, MCP servers); automations and devices (automations, approvals, nodes, devices, browser); health and data (status, doctor, security audit, logs, back up, all commands) |
 
@@ -374,6 +408,21 @@ own instructions are about 21,000 tokens), later answers a few seconds. A
 second program that fills the GPU (an image generator, another Ollama with a
 model loaded) slows a 33 GB model to a crawl: one short answer took 700 s
 while one was running.
+
+Deleting an agent runs OpenClaw's own `agents delete`, which takes it out of
+the config with its routing and scheduled tasks. What that leaves on disk goes
+to the computer's Recycle Bin, where it can be got back. Measured on Windows
+with 2026.12.3: with the gateway stopped OpenClaw cannot move the agent's
+state folder (the command that deletes it holds it open) and then keeps the
+name taken ("deletion cleanup is still pending"), so Eisa Bots moves the
+folder and runs the command once more: the same name works again at once.
+OpenClaw moves what it does delete into a trash folder of its own,
+`data\.Trash`; that goes to the Recycle Bin too, at the next start when a
+running gateway still holds files in it. 12 to 17 s per delete.
+
+A gateway that has just started answers before it takes changes ("persisted
+but was not applied to the active Gateway"): a setting, a new agent or a
+delete made in that first minute is tried again every 8 s, up to 8 times.
 
 ## Telegram and WhatsApp
 

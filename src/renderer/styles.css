@@ -786,7 +786,7 @@ kbd {
 
 .hermes-dot.is-off { background: var(--exited); }
 .ollama-panel { width: min(540px, calc(100vw - 16px)); }
-.ollama-panel select {
+.hermes-panel select {
   height: 30px;
   padding: 0 6px;
   border: 1px solid var(--line);
@@ -796,7 +796,18 @@ kbd {
   background: var(--bg);
   font: 12.5px var(--ui);
 }
-.ollama-panel select:focus { border-color: var(--accent); }
+.hermes-panel select:focus { border-color: var(--accent); }
+/* Settings blocks of the Hermes and OpenClaw panels, and the row that asks before a delete. */
+.hermes-panel .ol-options select { max-width: 250px; }
+.hermes-panel .ol-options :disabled { opacity: 0.55; }
+.hermes-panel .ol-options label { cursor: help; }
+.hermes-panel h2 select { height: 24px; max-width: 230px; font: 500 11.5px var(--ui); letter-spacing: 0; text-transform: none; }
+.hermes-panel .ol-options + .hp-actions { margin-top: 10px; }
+.hermes-panel .hp-row + .ol-options { margin-top: 10px; }
+.btn.danger { color: var(--attention); }
+.btn.danger:hover { border-color: var(--attention); color: var(--attention); }
+.bot-list li.is-confirm { box-shadow: inset 0 0 0 1px var(--attention); }
+.bot-list li.is-confirm p { white-space: normal; }
 .ol-options {
   display: grid;
   grid-template-columns: 1fr auto;

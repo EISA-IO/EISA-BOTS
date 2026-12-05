@@ -62,6 +62,10 @@ export interface Bot {
   name: string;
   title: string;
   description: string;
+  /** The model its own config names ("ollama:<name>" for a local one), or ''. */
+  model: string;
+  /** The panel's controls by id (thinking, approvals, personality, memory, checkpoints), as its config has them. */
+  settings: Record<string, string>;
 }
 
 export interface HermesStatus {
@@ -147,6 +151,8 @@ export interface OpenclawStatus {
   menu: { title: string; items: { id: string; label: string; hint: string; gateway: boolean; offline: boolean }[] }[];
   /** Where its state lives, relative to the Eisa Bots folder. */
   folder: string;
+  /** The panel's controls by id (thinking, commands, tools, reset, verbose, automations); '' while OpenClaw decides. */
+  settings: Record<string, string>;
 }
 
 export interface PullProgress {
@@ -239,6 +245,14 @@ export interface HydraBridge {
   /** Empty string removes the key. */
   setOpenRouterKey(key: string): Promise<HermesStatus>;
   createBot(bot: { name: string; title: string; description: string }): Promise<HermesStatus>;
+  /** Deletes a bot for good (Hermes' own command). Never the primary one. */
+  deleteBot(name: string): Promise<HermesStatus>;
+  /** Writes one of the panel's settings for a bot ("default" or absent: the primary one). */
+  hermesSetting(change: { bot?: string; id: string; value: string }): Promise<HermesStatus>;
+  /** The model of a bot other than the primary one. */
+  setBotModel(change: { bot: string; model: string }): Promise<HermesStatus>;
+  /** Opens a bot's SOUL.md (who it is, in words) in the computer's editor. */
+  openSoul(bot?: string): Promise<void>;
   /** Saves the choice and relaunches when no terminal is running. */
   setRenderer(renderer: 'lean' | 'gpu'): Promise<LiteState>;
   readClipboard(): Promise<string>;
@@ -275,6 +289,10 @@ export interface HydraBridge {
   openclawDashboard(): Promise<void>;
   /** Adds an OpenClaw agent (a separate assistant on the same gateway). */
   openclawAgent(name: string): Promise<OpenclawStatus>;
+  /** Deletes an agent (its files go to the Recycle Bin). Never the default one. */
+  openclawDeleteAgent(id: string): Promise<OpenclawStatus>;
+  /** Writes one of the panel's settings; '' gives the choice back to OpenClaw. */
+  openclawSetting(change: { id: string; value: string }): Promise<OpenclawStatus>;
   /**
    * The Telegram and WhatsApp forms, for Hermes or OpenClaw. op: telegram | approve | whatsapp | whatsapp-state |
    * whatsapp-cancel | whatsapp-info.

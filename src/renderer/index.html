@@ -114,7 +114,7 @@
         <code id="hermes-model"></code>
         <button class="btn" id="hermes-model-btn" title="Pick from every tool-calling OpenRouter model">Change…</button>
       </div>
-      <p class="drawer-note">Used by every new Hermes terminal. Bots keep the model they were created with.</p>
+      <p class="drawer-note">Used by every new Hermes terminal. Another bot's own model: pick the bot under Settings.</p>
     </section>
     <section>
       <h2>OpenRouter API key</h2>
@@ -137,7 +137,24 @@
       <p class="drawer-note">A bot is a separate Hermes assistant with its own memory, skills and model. Bots that are open at the same time can send each other messages.</p>
     </section>
     <section>
-      <h2>Messaging and tools</h2>
+      <h2>Settings <select id="hermes-for" hidden aria-label="The bot these settings are for" title="Each bot has its own settings: pick the bot to change"></select></h2>
+      <div class="hp-row" id="hermes-bot-model-row" hidden>
+        <code id="hermes-bot-model"></code>
+        <button class="btn" id="hermes-bot-model-btn" type="button" title="This bot's own model: a local one or any OpenRouter model">Change model…</button>
+      </div>
+      <div class="ol-options" id="hermes-settings"></div>
+      <div class="hp-actions" id="hermes-tools">
+        <button class="btn" type="button" data-mode="tools" title="Switch what it can do on or off: web, browser, files, terminal, images and more, for the terminal and for each messaging platform">Tools</button>
+        <button class="btn" type="button" data-mode="skills" title="Switch its skills on or off, one by one">Skills</button>
+        <button class="btn" type="button" data-mode="memory" title="A memory service on top of its built-in memory (Honcho, Mem0, Supermemory and others), with guided steps">Memory service</button>
+        <button class="btn" type="button" data-mode="mcp" title="Model Context Protocol servers it connects to; add one with 'hermes mcp add' in the same pane">MCP servers</button>
+        <button class="btn" type="button" data-mode="fallback" title="A second model it switches to when the first one is overloaded, rate-limited or unreachable">Backup model</button>
+        <button class="btn" type="button" id="hermes-soul" title="Who this bot is, in your own words (SOUL.md): opens in your editor. It is read at the start of every conversation.">Edit personality file</button>
+      </div>
+      <p class="drawer-note">Saved in the bot's own Hermes config. New conversations use them; the buttons open Hermes' own pickers in a pane.</p>
+    </section>
+    <section>
+      <h2>Messaging and upkeep</h2>
       <div class="hp-actions" id="hermes-actions">
         <button class="btn" type="button" data-connect="telegram" data-target="hermes" title="Talk to Hermes from Telegram: three short steps">Connect Telegram</button>
         <button class="btn" type="button" data-connect="whatsapp" data-target="hermes" title="Talk to Hermes from WhatsApp: scan one QR code with your phone">Connect WhatsApp</button>
@@ -146,6 +163,7 @@
         <button class="btn" data-mode="gateway" title="Connects your bots to the platforms you set up. Keep its terminal open: closing it disconnects them.">Run messaging gateway</button>
         <button class="btn" data-mode="cron" title="Tasks Hermes runs on a schedule">Routines</button>
         <button class="btn" data-mode="setup" title="Hermes' own step-by-step setup">Setup wizard</button>
+        <button class="btn" data-mode="status" title="Model, keys, gateway, platforms and routines at a glance">Status</button>
         <button class="btn" data-mode="doctor" title="Checks the Hermes installation and lists problems">Doctor</button>
       </div>
     </section>
@@ -221,6 +239,11 @@
       </div>
       <p class="drawer-note">Used by new conversations. Local models run on Eisa's own Ollama server (context size and thinking level: Ollama panel). OpenRouter models use the key saved in the Hermes panel.</p>
     </section>
+    <section id="openclaw-settings-section" hidden>
+      <h2>Settings</h2>
+      <div class="ol-options" id="openclaw-settings"></div>
+      <p class="drawer-note">Saved in OpenClaw's own config; a running gateway takes them up by itself. Every other setting is in the Control UI.</p>
+    </section>
     <section id="openclaw-use" hidden>
       <h2>Talk to it</h2>
       <div class="hp-actions">
@@ -236,7 +259,7 @@
         <input id="openclaw-agent-name" placeholder="Short id, e.g. researcher" title="Lowercase letters, digits, - and _ only, no spaces" pattern="[a-z0-9][a-z0-9_\-]{0,31}" required spellcheck="false" aria-label="Agent name">
         <button class="btn" type="submit" id="openclaw-agent-add">New agent</button>
       </form>
-      <p class="drawer-note">An agent is a separate assistant with its own workspace, memory and conversations, on the same gateway and model.</p>
+      <p class="drawer-note">An agent is a separate assistant with its own workspace, memory and conversations, on the same gateway and model. Deleting one moves its files to the Recycle Bin.</p>
     </section>
     <section id="openclaw-messaging" hidden>
       <h2>Messaging</h2>
