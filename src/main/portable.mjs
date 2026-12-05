@@ -185,7 +185,9 @@ copyDir(D('eisa-hermes'), toStage('data/eisa-hermes'), ['.deleted'],
 // that Hermes' installs record their packages in: those go in.
 copyNamed(D('eisa-hermes/installs'), toStage('data/eisa-hermes/installs'), /uv\.lock$/);
 // Downloaded local models (large), unless asked to leave them. Not the half-finished parts of a stopped download.
-copyDir(D('ollama'), toStage('data/ollama'), NO_MODELS ? ['models'] : [], ['*-partial*']);
+// Without the models, the remembered model list stays behind too: the panel would offer models that are not there.
+copyDir(D('ollama'), toStage('data/ollama'), NO_MODELS ? ['models'] : [],
+  ['*-partial*', ...(NO_MODELS ? ['eisa-ollama.json', 'codex-models.json'] : [])]);
 if (NO_MODELS) console.log('  Local models left out (--no-models).');
 // OpenClaw: config, sign-ins, sessions, memory and workspace. Not its logs, scratch files or the gateway's lock.
 copyDir(D('openclaw'), toStage('data/openclaw'), ['tmp'], ['*.log', '*.lock', '.DS_Store']);
@@ -229,7 +231,6 @@ writeFileSync(toStage('START HERE.txt'), [
   IS_WIN
     ? '4. The logins of the computer it was made on are inside this folder (keep it private). The first start asks whether this computer should sign in by itself: say yes unless the other computer no longer uses Eisa Bots.'
     : '4. Codex and Hermes are signed in already (keep this folder private). Claude keeps its login in the Mac Keychain: sign in to Claude once.',
-  '',
   ...(NO_MODELS ? ['5. Local models are not in this package. To use one, open the Ollama panel and download it there; Claude, Codex, Hermes and OpenClaw work without one.'] : []),
   '',
   'Nothing is installed on the computer; everything runs from this folder.',
