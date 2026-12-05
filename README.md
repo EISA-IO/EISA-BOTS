@@ -245,6 +245,11 @@ history, caches, logs and unrelated full-Hydra data stay out (about 15 GB).
 On the other PC: unzip, start `Eisa-Bots.cmd`; `START HERE.txt` inside says
 the same. No `npm run bootstrap`, nothing installed.
 
+By hand, `node src/main/portable.mjs <folder> --no-models` builds the same
+package without the downloaded local models (`data\ollama\models`, 31 GB
+with the default Qwen4 model): the other PC downloads the ones it wants in the
+Ollama panel.
+
 The zip holds working Claude, Codex, Hermes and OpenRouter logins in plain
 files: keep it on drives you control and never upload it. On the other PC
 the first start asks whether that PC should sign in by itself, and messaging
