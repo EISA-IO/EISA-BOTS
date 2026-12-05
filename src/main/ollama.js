@@ -4,9 +4,10 @@
 // The server is Eisa's own: it listens on its own port (11534, not Ollama's
 // stock 11434), keeps its models inside the portable folder, and starts only
 // when a terminal uses a local model, a download begins or Start is pressed
-// in the Ollama panel. Other Ollama servers on the PC are closed when it
-// starts (they would compete for the same GPU memory) unless
-// `ollamaExclusive=0` is set in data/settings.txt.
+// in the Ollama panel. Other Ollama servers on the PC are left alone: this one
+// has its own port and its own models folder. They do share the GPU memory,
+// so the Ollama panel can close them when this one starts
+// (`ollamaExclusive=1` in data/settings.txt).
 //
 // A model keeps the configuration it was published with. Agents need more
 // context than most models ask for (Codex's first request alone is about
@@ -119,7 +120,7 @@ function agentContext() {
   return Number.isInteger(value) && value >= 2048 && value <= 1_048_576 ? value : DEFAULT_AGENT_CONTEXT;
 }
 
-const exclusive = () => readHydraSettings().get('ollamaExclusive') !== '0';
+const exclusive = () => readHydraSettings().get('ollamaExclusive') === '1';
 
 /** Thinking in agent terminals, for models that can think. `ollamaThink=<level>` in data/settings.txt. */
 export const THINK_LEVELS = /** @type {const} */ (['off', 'low', 'medium', 'high']);

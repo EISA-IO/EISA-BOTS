@@ -13,7 +13,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, cpSync, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import os from 'node:os';
@@ -62,6 +62,14 @@ const OLLAMA_ASSETS = {
   win32: { name: 'ollama-windows-amd64.zip', sha256: 'fa72024c5efea1161a595d09838e045f2a100feb8ab0c01f4d5b3c9d92c64130' },
   darwin: { name: 'ollama-darwin.tgz', sha256: 'f6eb3742fafa6ed9bfe337ddcb8047a4fc369bb75f4eb4097761624e19c012ac' }, // universal: Apple Silicon and Intel
 };
+// openclaw on npm, and the Node it runs on: OpenClaw wants Node 24.22.1 or newer. The sha256 values are nodejs.org's own SHASUMS256.txt.
+const OPENCLAW_VERSION = '2026.12.3';
+const OPENCLAW_NODE = '24.23.0';
+const OPENCLAW_NODE_ASSETS = /** @type {Record<string, { name: string, sha256: string }>} */ ({
+  'win32-x64': { name: 'win-x64/node.exe', sha256: '1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25' },
+  'darwin-arm64': { name: `node-v${OPENCLAW_NODE}-darwin-arm64.tar.gz`, sha256: 'fceeebf57c1f4f18aa6aa92114e60e3a55fa8a31210fffac52a2886b24a957c6' },
+  'darwin-x64': { name: `node-v${OPENCLAW_NODE}-darwin-x64.tar.gz`, sha256: 'fea7684ed898b204119a840a8283e7062eb61c5a185c1965996d2ebfc36ef666' },
+});
 const GHOST_EDITOR_COMMIT = '68584c7f4eb73690bb9f5b63c4039149222f16fc'; // kurbaitaev/ghost-editor
 
 if (!IS_WIN && !IS_MAC) {
@@ -156,7 +164,7 @@ function npmPack(/** @type {string} */ spec) {
 }
 
 // ---------------------------------------------------------------------------
-log('1/13 npm install (Eisa Bots app dependencies)');
+log('1/14 npm install (Eisa Bots app dependencies)');
 runNpm(['install'], { cwd: LITE });
 // Electron 45 ships no install script; its binary (node_modules/electron/dist,
 // which `npm start` and both package scripts use) comes from its own
@@ -172,7 +180,7 @@ if (IS_MAC) {
 }
 
 // ---------------------------------------------------------------------------
-log('2/13 Claude Code and Codex native binaries');
+log('2/14 Claude Code and Codex native binaries');
 {
   const claudeDir = path.join(RUNTIME, 'agents', 'claude');
   mkdirSync(claudeDir, { recursive: true });
@@ -208,7 +216,7 @@ log('2/13 Claude Code and Codex native binaries');
 }
 
 // ---------------------------------------------------------------------------
-log('3/13 FFmpeg, yt-dlp and a portable Python');
+log('3/14 FFmpeg, yt-dlp and a portable Python');
 {
   if (IS_WIN) {
     if (!existsSync(path.join(DATA, 'bin', 'ffmpeg.exe'))) {
@@ -255,7 +263,7 @@ log('3/13 FFmpeg, yt-dlp and a portable Python');
 }
 
 // ---------------------------------------------------------------------------
-log('4/13 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
+log('4/14 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt binary)');
 {
   const videoEditor = path.join(RUNTIME, 'video-editor');
   mkdirSync(videoEditor, { recursive: true });
@@ -321,7 +329,7 @@ log('4/13 whisper.cpp (cloned + built from source; Eisa Bots ships no prebuilt b
 }
 
 // ---------------------------------------------------------------------------
-log('5/13 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
+log('5/14 Remotion (npm-installed reference project for HyperFrames\' Remotion bridge)');
 {
   const remotionProject = path.join(RUNTIME, 'video-editor', 'remotion-project');
   mkdirSync(remotionProject, { recursive: true });
@@ -352,7 +360,7 @@ log('5/13 Remotion (npm-installed reference project for HyperFrames\' Remotion b
 }
 
 // ---------------------------------------------------------------------------
-log('6/13 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store-compliance, claude-seo)');
+log('6/14 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store-compliance, claude-seo)');
 {
   const claudeExe = path.join(RUNTIME, 'agents', 'claude', IS_WIN ? 'claude.exe' : 'claude');
   // The environment an Eisa terminal gets (HOME, CLAUDE_CONFIG_DIR, CLAUDE_SEO_*,
@@ -417,7 +425,7 @@ log('6/13 Claude Code plugins (HyperFrames, Caveman, Claude-BugHunter, app-store
 }
 
 // ---------------------------------------------------------------------------
-log('7/13 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
+log('7/14 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
 {
   const bundled = path.join(LITE, 'bundled');
   cpSync(path.join(bundled, 'skills'), path.join(DATA, '.claude', 'skills'), { recursive: true });
@@ -455,7 +463,7 @@ log('7/13 Eisa Bots\' own skills, Next.js SaaS stack rules and command shims');
 }
 
 // ---------------------------------------------------------------------------
-log('8/13 Hallmark design skill (Nutlope/hallmark, pinned commit)');
+log('8/14 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 {
   const src = path.join(TMP, 'hallmark');
   run('git', ['init', '-q', src]);
@@ -470,7 +478,7 @@ log('8/13 Hallmark design skill (Nutlope/hallmark, pinned commit)');
 }
 
 // ---------------------------------------------------------------------------
-log('9/13 Impeccable design skill + engine, and the browser driver for Hallmark');
+log('9/14 Impeccable design skill + engine, and the browser driver for Hallmark');
 {
   const designTools = path.join(RUNTIME, 'design-tools');
   mkdirSync(designTools, { recursive: true });
@@ -510,7 +518,7 @@ async function fetchBinaries(url, names) {
 }
 
 // ---------------------------------------------------------------------------
-log('10/13 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
+log('10/14 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 {
   // HOME, CLAUDE_CONFIG_DIR and UV_* exactly as Eisa terminals set them.
   const env = baseEnvironment();
@@ -547,7 +555,7 @@ log('10/13 Portable Git (Windows), RTK and its Claude hook, uv and Headroom');
 }
 
 // ---------------------------------------------------------------------------
-log('11/13 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
+log('11/14 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runtime');
 {
   const hermesDir = path.join(RUNTIME, 'hermes-agent');
   if (!existsSync(path.join(hermesDir, 'hermes_cli', '_launchers.py'))) {
@@ -576,7 +584,7 @@ log('11/13 Hermes Agent (NousResearch/hermes-agent, pinned commit) and its runti
 }
 
 // ---------------------------------------------------------------------------
-log('12/13 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and its media venv');
+log('12/14 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and its media venv');
 {
   // Lives in data/.claude/skills like every other Claude skill; Eisa terminals
   // see it as /ghost-editor.
@@ -613,7 +621,7 @@ log('12/13 ghost-editor video skill (kurbaitaev/ghost-editor, pinned commit) and
 }
 
 // ---------------------------------------------------------------------------
-log('13/13 Ollama (local models; the app runs it on its own port and keeps models in data/ollama)');
+log('13/14 Ollama (local models; the app runs it on its own port and keeps models in data/ollama)');
 {
   // The official release build, unpacked as it ships: the program at the top
   // (paths.js OLLAMA_EXE), its GPU and CPU libraries beside it. No model is
@@ -633,6 +641,44 @@ log('13/13 Ollama (local models; the app runs it on its own port and keeps model
   }
   // Prints the client version; "could not connect to a running Ollama instance" is expected here.
   run(exe, ['--version']);
+}
+
+// ---------------------------------------------------------------------------
+log('14/14 OpenClaw (personal assistant gateway; the app runs it on its own port and keeps its state in data/openclaw)');
+{
+  // The npm package in a prefix of its own (paths.js OPENCLAW_ENTRY; npm puts
+  // it under lib/ on a Mac), and beside it the Node that runs it. Nothing is
+  // set up here: the OpenClaw panel in the app does that when asked.
+  const dir = path.join(RUNTIME, 'openclaw');
+  const entry = path.join(dir, ...(IS_WIN ? [] : ['lib']), 'node_modules', 'openclaw', 'openclaw.mjs');
+  const node = IS_WIN ? path.join(dir, 'node.exe') : path.join(dir, 'node', 'bin', 'node');
+  const installed = () => {
+    try {
+      return JSON.parse(readFileSync(path.join(path.dirname(entry), 'package.json'), 'utf8')).version;
+    } catch {
+      return undefined;
+    }
+  };
+  if (installed() !== OPENCLAW_VERSION) {
+    mkdirSync(dir, { recursive: true });
+    // Its install script builds nothing; it only checks the Node version. npm 11 runs install scripts only for packages named here.
+    runNpm(['install', '-g', `openclaw@${OPENCLAW_VERSION}`, '--prefix', `"${dir}"`, '--allow-scripts=openclaw', '--no-audit', '--no-fund']);
+  }
+  if (!existsSync(node)) {
+    const asset = OPENCLAW_NODE_ASSETS[IS_WIN ? 'win32-x64' : `darwin-${ARCH}`];
+    const file = path.join(TMP, path.basename(asset.name));
+    await downloadChecked(`https://nodejs.org/dist/v${OPENCLAW_NODE}/${asset.name}`, file, asset.sha256);
+    if (IS_WIN) cpSync(file, node);
+    else {
+      extractTar(file, dir);
+      rmSync(path.join(dir, 'node'), { recursive: true, force: true });
+      renameSync(path.join(dir, asset.name.replace(/\.tar\.gz$/, '')), path.join(dir, 'node'));
+    }
+    rmSync(file, { force: true });
+  }
+  // `openclaw` in every Eisa terminal: the launcher the app also writes at start.
+  (await import('../src/main/openclaw.js')).ensureOpenclawShim();
+  run(node, [entry, '--version']);
 }
 
 // ---------------------------------------------------------------------------

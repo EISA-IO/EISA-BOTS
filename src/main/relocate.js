@@ -250,7 +250,8 @@ function filesToRepair() {
 }
 
 /** Folders holding the config Eisa's tools write (plugin lists, hooks, venvs). */
-const SCAN_ROOTS = ['.claude', '.codex', '.agents', '.config', '.local', 'bin', 'eisa-hermes', 'venvs', path.join('uv', 'tools'), 'claude-seo'];
+// openclaw: its config names its workspace and agent folders by full path.
+const SCAN_ROOTS = ['.claude', '.codex', '.agents', '.config', '.local', 'bin', 'eisa-hermes', 'venvs', path.join('uv', 'tools'), 'claude-seo', 'openclaw'];
 /** Never config: history, caches, package trees, browsers. */
 const SCAN_SKIP = new Set(['node_modules', '.git', '__pycache__', 'projects', 'file-history', 'shell-snapshots', 'backups',
   'sessions', 'logs', 'cache', 'audio_cache', 'image_cache', 'appdata', 'site-packages', 'lib', 'include', 'ms-playwright',

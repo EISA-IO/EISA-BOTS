@@ -42,6 +42,9 @@
     <button class="icon-btn hermes-btn" id="ollama-btn" title="Ollama: download and manage local models, run them in Claude, Codex and Hermes">
       <span class="hermes-dot is-off" id="ollama-dot"></span>Ollama <span id="ollama-count" class="count"></span><span id="ollama-progress" class="ol-progress" hidden></span>
     </button>
+    <button class="icon-btn hermes-btn" id="openclaw-btn" title="OpenClaw: a personal assistant with its own gateway, messaging channels, automations and Control UI" hidden>
+      <span class="hermes-dot is-off" id="openclaw-dot"></span>OpenClaw
+    </button>
     <button class="icon-btn skills-btn" id="skills-btn" title="Browse every skill the agents load (Ctrl+Shift+S)">
       Skills <span id="skills-count" class="count"></span>
     </button>
@@ -160,7 +163,7 @@
           <option value="high">High: think most</option>
         </select>
         <label for="ollama-exclusive">Close other Ollama servers when this one starts</label>
-        <button class="switch" id="ollama-exclusive" type="button" role="switch" title="On: other Ollama programs on this computer are closed when Eisa Bots starts its own (they compete for the same GPU memory). Off: they keep running."><i></i></button>
+        <button class="switch" id="ollama-exclusive" type="button" role="switch" title="Off (default): other Ollama programs on this computer keep running; Eisa Bots uses its own port. On: they are closed when Eisa Bots starts its own, which frees GPU memory for it."><i></i></button>
       </div>
       <p class="drawer-note ol-others" id="ollama-others" hidden></p>
     </section>
@@ -187,6 +190,37 @@
       </div>
       <ul class="bot-list ol-models" id="ollama-models"></ul>
     </section>
+  </aside>
+
+  <aside class="popover hermes-panel ollama-panel openclaw-panel" id="openclaw-panel" hidden aria-label="OpenClaw">
+    <section id="openclaw-setup" hidden>
+      <h2>Set up OpenClaw</h2>
+      <p class="drawer-note oc-lede">OpenClaw is a personal assistant that runs through a gateway on this computer. Talk to it here, or from WhatsApp, Telegram, Discord, Slack and other channels; give it scheduled tasks, skills and its own browser.</p>
+      <p class="drawer-note oc-risk">Its agent can read and change files and run commands on this computer, and a channel you connect lets people who write to it reach that agent. Connect only accounts you trust.</p>
+      <div class="hp-actions">
+        <button class="btn primary" id="openclaw-setup-btn" type="button">Set up</button>
+      </div>
+      <p class="drawer-note">Takes about a minute. Nothing is installed on the computer: the gateway runs only while Eisa Bots runs, on its own port, and everything it writes stays in <code id="openclaw-folder"></code>.</p>
+    </section>
+    <section id="openclaw-gateway" hidden>
+      <h2>Gateway <button class="btn small" id="openclaw-power" type="button"></button></h2>
+      <p class="drawer-note" id="openclaw-state"></p>
+      <div class="ol-options">
+        <label for="openclaw-model">Model</label>
+        <select id="openclaw-model" title="The model new OpenClaw conversations use. Local models run on Eisa's own Ollama server, with the context size and thinking level set in the Ollama panel. Cloud model opens OpenClaw's own guided sign-in."></select>
+        <label for="openclaw-autostart">Start the gateway with Eisa Bots</label>
+        <button class="switch" id="openclaw-autostart" type="button" role="switch" title="On: the gateway starts when Eisa Bots opens, so connected channels and automations work without opening a chat first. Off (default): it starts when you open Chat or the Control UI."><i></i></button>
+      </div>
+    </section>
+    <section id="openclaw-use" hidden>
+      <h2>Talk to it</h2>
+      <div class="hp-actions">
+        <button class="btn primary" id="openclaw-chat" type="button" title="OpenClaw's chat in a terminal pane, next to your other agents">Chat</button>
+        <button class="btn" id="openclaw-ui" type="button" title="OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, logs and every setting">Control UI</button>
+      </div>
+      <p class="drawer-note">Chat opens in a terminal pane, on the default agent (<code>/agent name</code> in it switches). Control UI is OpenClaw's own app with every feature and setting. The buttons below run one OpenClaw command each in a pane; type any other <code>openclaw</code> command there afterwards.</p>
+    </section>
+    <div class="oc-menu" id="openclaw-menu" hidden></div>
   </aside>
 
   <div class="palette-scrim" id="title-dialog" hidden>

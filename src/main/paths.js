@@ -92,6 +92,15 @@ export const OLLAMA_EXE = path.join(OLLAMA_DIR, IS_WIN ? 'ollama.exe' : 'ollama'
 export const OLLAMA_HOME = path.join(DATA_DIR, 'ollama');
 export const OLLAMA_MODELS_DIR = path.join(OLLAMA_HOME, 'models');
 
+// OpenClaw (runtime/openclaw): the npm package, and a Node of its own beside
+// it (OpenClaw needs a newer Node than runtime/bin carries). npm lays a prefix
+// out differently on Mac: lib/node_modules. Its config, sessions, workspace and
+// sign-ins stay in data/openclaw.
+export const OPENCLAW_DIR = path.join(RUNTIME_DIR, 'openclaw');
+export const OPENCLAW_ENTRY = path.join(OPENCLAW_DIR, ...(IS_WIN ? [] : ['lib']), 'node_modules', 'openclaw', 'openclaw.mjs');
+export const OPENCLAW_NODE = IS_WIN ? path.join(OPENCLAW_DIR, 'node.exe') : path.join(OPENCLAW_DIR, 'node', 'bin', 'node');
+export const OPENCLAW_HOME = path.join(DATA_DIR, 'openclaw');
+
 /** uv keeps its tools, managed Pythons and cache here, never in the user profile. */
 export const UV_DIR = path.join(DATA_DIR, 'uv');
 export const HEADROOM_VENV = path.join(UV_DIR, 'tools', 'headroom-ai');

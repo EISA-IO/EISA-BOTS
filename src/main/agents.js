@@ -14,6 +14,7 @@ import { readHydraSettings } from './settings.js';
 import { psQuote } from './relocate.js';
 import { HERMES_MODES, hermesArgs, hermesInstalled, hermesLaunch } from './hermes.js';
 import { OLLAMA_PREFIX, localModelChoices } from './ollama.js';
+import { openclawAgent, openclawArgs, openclawInstalled, openclawLaunch, openclawMode, openclawPaths } from './openclaw.js';
 import { CODEX_PLAIN_ARGS, claudePlainArgs, codexCloudInstructions } from './plain.js';
 
 /**
@@ -30,7 +31,7 @@ import { CODEX_PLAIN_ARGS, claudePlainArgs, codexCloudInstructions } from './pla
 /**
  * @typedef {object} SpawnRequest
  * @property {string} agent
- * @property {string} [mode]     Hermes only: key of HERMES_MODES (default "chat").
+ * @property {string} [mode]     Hermes: key of HERMES_MODES (default "chat"). OpenClaw: "chat" or an id from its menu (openclaw.js).
  * @property {string} [profile]  Hermes only: the bot (profile) to run as.
  * @property {string} [model]    This terminal only: overrides the configured model.
  * @property {string} [session]  Session id to start (or resume) the conversation under; see workspace.js.
@@ -89,7 +90,8 @@ export function baseEnvironment() {
   /** @type {Record<string, string>} */
   const env = {};
   for (const [key, value] of Object.entries(process.env)) {
-    if (value !== undefined && !STRIPPED_ENV.has(key.toUpperCase())) env[key] = value;
+    // An OPENCLAW_* variable set on the computer would point Eisa's OpenClaw at another state folder or gateway.
+    if (value !== undefined && !STRIPPED_ENV.has(key.toUpperCase()) && !key.toUpperCase().startsWith('OPENCLAW_')) env[key] = value;
   }
   const pathKey = Object.keys(env).find((key) => key.toUpperCase() === 'PATH') ?? 'PATH';
   const inherited = env[pathKey] ?? '';
@@ -128,6 +130,8 @@ export function baseEnvironment() {
     // claude-seo's venv and Chromium live in data/, not the host's
     // LOCALAPPDATA; a short folder keeps its packages under Windows' MAX_PATH.
     CLAUDE_SEO_DATA_DIR: path.join(DATA_DIR, 'claude-seo'),
+    // `openclaw` typed in any terminal is Eisa's: state in data/openclaw, never the user profile.
+    ...openclawPaths(),
   });
   // ghost-editor (AI reel editor skill) finds its media Python and the
   // openai-whisper CLI through these; PYTHONUTF8 keeps its transcripts and
@@ -166,6 +170,7 @@ export function listAgents(hermesModel) {
     { id: 'codex', label: 'Codex', glyph: 'X', icon: '/icons/openai.png', available: existsSync(CODEX_EXE), model: settings.get('codexModel'), models: [...codexModels(), ...local] },
     // Hermes' OpenRouter choices are fetched by the page; only the local ones come from here.
     { id: 'hermes', label: 'Hermes Agent', glyph: 'H', icon: '/icons/hermes.png', available: hermesInstalled(), model: hermesModel, models: local },
+    { id: 'openclaw', label: 'OpenClaw', glyph: 'O', icon: '/icons/openclaw.png', available: openclawInstalled() },
     { id: 'pwsh', label: IS_WIN ? 'PowerShell' : 'Shell', glyph: '>', available: true },
   ];
 }
@@ -259,6 +264,17 @@ export async function launchSpec(request, folder, options) {
       if (!(mode in HERMES_MODES)) throw new Error(`Unknown Hermes mode: ${mode}`);
       const model = local ? OLLAMA_PREFIX + local.model : request.model ?? options.hermesModel;
       return hermesLaunch(hermesArgs(mode, { profile: request.profile, model, perm, resume: request.resume ? request.session : undefined }), env);
+    }
+    case 'openclaw': {
+      const item = openclawMode(request.mode ?? 'chat');
+      if (!item) throw new Error(`Unknown OpenClaw command: ${request.mode}`);
+      // The terminal UI, on this pane's own conversation with the default agent ("/agent <id>" in it switches).
+      if (item.id === 'chat') return openclawLaunch(['tui', ...(request.session ? ['--session', `agent:${openclawAgent()}:${request.session}`] : [])], env);
+      // A menu command: its answer stays on screen, in a shell where any other `openclaw ...` can be typed next.
+      const spec = openclawLaunch(openclawArgs(item), env);
+      const command = [spec.file, ...spec.args];
+      if (IS_WIN) return { file: SHELL, args: ['-NoLogo', '-NoExit', '-Command', `& ${command.map(psQuote).join(' ')}`], env: spec.env };
+      return { file: SHELL, args: ['-l', '-c', `${command.map(shQuote).join(' ')}; exec ${shQuote(SHELL)} -l`], env: spec.env };
     }
     case 'pwsh':
       // "Build portable package…": the packager runs in this pane and writes

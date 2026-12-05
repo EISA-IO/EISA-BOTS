@@ -19,6 +19,7 @@ import { Palette, escapeHtml } from './palette.js';
 /** @typedef {import('./bridge.js').OllamaStatus} OllamaStatus */
 /** @typedef {import('./bridge.js').LocalModel} LocalModel */
 /** @typedef {import('./bridge.js').PullProgress} PullProgress */
+/** @typedef {import('./bridge.js').OpenclawStatus} OpenclawStatus */
 /** @typedef {import('./bridge.js').SpawnRequest} SpawnRequest */
 /** @typedef {import('./bridge.js').Workspace} Workspace */
 /** @typedef {import('./bridge.js').InitPayload} InitPayload */
@@ -90,6 +91,19 @@ const ui = {
   ollamaFilter: /** @type {HTMLInputElement} */ (byId('ollama-filter')),
   ollamaSort: /** @type {HTMLSelectElement} */ (byId('ollama-sort')),
   ollamaModels: byId('ollama-models'),
+  openclawBtn: byId('openclaw-btn'),
+  openclawDot: byId('openclaw-dot'),
+  openclawPanel: byId('openclaw-panel'),
+  openclawSetup: byId('openclaw-setup'),
+  openclawSetupBtn: /** @type {HTMLButtonElement} */ (byId('openclaw-setup-btn')),
+  openclawFolder: byId('openclaw-folder'),
+  openclawGateway: byId('openclaw-gateway'),
+  openclawPower: /** @type {HTMLButtonElement} */ (byId('openclaw-power')),
+  openclawState: byId('openclaw-state'),
+  openclawModel: /** @type {HTMLSelectElement} */ (byId('openclaw-model')),
+  openclawAutostart: byId('openclaw-autostart'),
+  openclawUse: byId('openclaw-use'),
+  openclawMenu: byId('openclaw-menu'),
   restore: byId('restore'),
   restoreMsg: byId('restore-msg'),
   restoreBtn: byId('restore-btn'),
@@ -111,6 +125,7 @@ const app = {
   /** @type {OpenRouterModel[]} */ models: [],
   /** @type {OllamaStatus | undefined} */ ollama: undefined,
   /** @type {Map<string, PullProgress>} Model downloads in flight (or failed, until dismissed), by key. */ pulls: new Map(),
+  /** @type {OpenclawStatus | undefined} */ openclaw: undefined,
   maxTerminals: 8,
   /** @type {Map<number, Pane>} */ panes: new Map(),
   /** @type {Map<number, Pane>} */ byPty: new Map(),
@@ -171,7 +186,9 @@ async function start() {
   bindChrome();
   bindHermes();
   bindOllama();
+  bindOpenclaw();
   hydra.onOllamaProgress(onPull);
+  void refreshOpenclaw();
   void refreshOllama();
   new ResizeObserver(() => layoutNow()).observe(ui.stage);
   layoutNow();
@@ -183,6 +200,8 @@ async function start() {
   void refreshMemory();
   window.setInterval(refreshMemory, 4000);
   window.setInterval(refreshTools, 30_000);
+  // The gateway can stop or start outside the panel (a chat pane starts it; it can crash).
+  window.setInterval(() => { if (app.openclaw?.configured) void refreshOpenclaw(); }, 30_000);
   void refreshSavings();
   window.setInterval(refreshSavings, 60_000);
 
@@ -220,6 +239,7 @@ async function spawn(agentId, where, options = {}) {
   if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
   // A warning, not a block: a bot may run on a provider set up in Hermes' own wizard.
   // A local model needs no key at all.
+  if (agentId === 'openclaw' && !openclawReady()) return;
   const local = (preset ?? app.state.hermesModel).startsWith('ollama:');
   if (agentId === 'hermes' && !local && !keyUsable() && (hermes.mode ?? 'chat') === 'chat') {
     toast(app.hermes.key.set ? 'OpenRouter rejected the saved key: paste a new one in the Hermes panel'
@@ -245,6 +265,7 @@ async function spawn(agentId, where, options = {}) {
     renderFolder();
   }
   const pane = createPane({ agent: agentId, ...hermes, folder: choice.folder, ...(choice.model ? { model: choice.model } : {}) }, choice.title, agent);
+  if (agentId === 'openclaw') gatewayNotice(pane, 'chat');
   await placeAndStart(pane, where);
 }
 
@@ -310,6 +331,7 @@ function createPane(launch, title, agent) {
 function agentFor(launch) {
   const available = app.agents.find((a) => a.id === launch.agent && a.available);
   if (!available) return undefined;
+  if (launch.agent === 'openclaw' && launch.mode && launch.mode !== 'chat') return { ...available, label: `OpenClaw · ${openclawItem(launch.mode)?.label ?? launch.mode}` };
   return launch.agent === 'hermes' && (launch.mode || launch.profile) ? { ...available, label: hermesLabel(launch) } : available;
 }
 
@@ -359,7 +381,9 @@ let closeArmed;
  * @param {Pane} pane
  */
 function requestClose(pane) {
-  const running = pane.ptyId !== undefined && ['claude', 'codex', 'hermes'].includes(pane.agent.id);
+  // An OpenClaw chat is a session; its menu panes are shells.
+  const agentPane = ['claude', 'codex', 'hermes'].includes(pane.agent.id) || (pane.agent.id === 'openclaw' && (pane.launch.mode ?? 'chat') === 'chat');
+  const running = pane.ptyId !== undefined && agentPane;
   if (running && !(closeArmed?.id === pane.id && performance.now() - closeArmed.at < 2000)) {
     closeArmed = { id: pane.id, at: performance.now() };
     return toast(`Close it again within 2 seconds to end this ${pane.agent.label} session`);
@@ -661,6 +685,228 @@ function bindHermes() {
   document.addEventListener('mousedown', (event) => {
     const target = /** @type {HTMLElement} */ (event.target);
     if (!ui.hermesPanel.hidden && !target.closest('#hermes-panel, #hermes-btn')) toggleHermes(false);
+  });
+}
+
+// ---------------------------------------------------------------- openclaw
+//
+// The panel for OpenClaw (main/openclaw.js): its gateway, its model, its chat
+// and Control UI, and one button for each command of its menu.
+
+/** What the panel is waiting for, shown on the control that started it. @type {'setup' | 'start' | 'stop' | 'model' | undefined} */
+let openclawBusy;
+
+/** @param {string} mode  A menu item's id. */
+const openclawItem = (mode) => app.openclaw?.menu.flatMap((group) => group.items).find((item) => item.id === mode);
+
+/** @param {OpenclawStatus} status */
+function applyOpenclaw(status) {
+  app.openclaw = status;
+  renderOpenclaw();
+}
+
+async function refreshOpenclaw() {
+  try {
+    applyOpenclaw(await hydra.openclawStatus());
+  } catch (error) {
+    toast(errorText(error));
+  }
+}
+
+/**
+ * Runs one OpenClaw change and shows the status it answers with, or its error.
+ * @param {NonNullable<typeof openclawBusy>} what
+ * @param {() => Promise<OpenclawStatus>} change
+ * @param {string} [done]  Said when it worked.
+ */
+async function openclawDo(what, change, done) {
+  if (openclawBusy) return;
+  openclawBusy = what;
+  renderOpenclaw();
+  try {
+    const status = await change();
+    openclawBusy = undefined;
+    applyOpenclaw(status);
+    if (done) toast(done);
+  } catch (error) {
+    openclawBusy = undefined;
+    toast(errorText(error));
+    await refreshOpenclaw();
+  }
+}
+
+function renderOpenclaw() {
+  const s = app.openclaw;
+  if (!s) return;
+  ui.openclawBtn.hidden = !s.installed;
+  ui.openclawDot.classList.toggle('is-off', !s.running);
+  const starting = openclawBusy === 'start';
+  ui.openclawBtn.title = `OpenClaw${s.version ? ` ${s.version}` : ''} · ${!s.configured ? 'not set up yet' : s.running ? `gateway running on port ${s.port}` : 'gateway stopped; starts when you open Chat or the Control UI'}`;
+  ui.openclawSetup.hidden = s.configured;
+  for (const section of [ui.openclawGateway, ui.openclawUse, ui.openclawMenu]) section.hidden = !s.configured;
+  ui.openclawFolder.textContent = s.folder;
+  ui.openclawSetupBtn.disabled = openclawBusy === 'setup';
+  ui.openclawSetupBtn.textContent = openclawBusy === 'setup' ? 'Setting up… about a minute' : 'Set up';
+  if (!s.configured) return;
+
+  ui.openclawPower.disabled = starting || openclawBusy === 'stop';
+  ui.openclawPower.textContent = starting ? 'Starting…' : openclawBusy === 'stop' ? 'Stopping…' : s.running ? 'Stop' : 'Start';
+  ui.openclawPower.title = s.running ? 'Stops the gateway: channels disconnect, automations pause and open chats end' : 'Starts the gateway now';
+  const about = `OpenClaw ${s.version ?? ''} · port ${s.port} · data in ${s.folder}`;
+  ui.openclawState.textContent = starting ? 'Starting the gateway. The first start takes a minute or two.'
+    : !s.model ? 'No model chosen yet: pick one below, then open Chat.'
+    : s.running ? `Running. ${about}`
+    : `Stopped; starts when you open Chat or the Control UI. ${about}`;
+  ui.openclawState.classList.toggle('is-warn', !s.model && !starting);
+
+  // The model: local ones first, the one in use even when it was set in OpenClaw itself, then the guided sign-in.
+  const current = s.local || s.model;
+  const known = s.localModels.some((m) => m.id === current);
+  ui.openclawModel.innerHTML = [
+    ...(current ? [] : ['<option value="">Choose a model…</option>']),
+    ...(current && !known ? [`<option value="${escapeHtml(current)}">${escapeHtml(current)}</option>`] : []),
+    ...s.localModels.map((m) => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`),
+    '<option value="+cloud">Cloud model: sign in to a provider…</option>',
+  ].join('');
+  ui.openclawModel.value = current;
+  ui.openclawModel.disabled = openclawBusy === 'model';
+  ui.openclawAutostart.classList.toggle('is-on', s.autostart);
+  ui.openclawAutostart.setAttribute('aria-checked', String(s.autostart));
+  ui.openclawMenu.innerHTML = s.menu.map((group) => `
+    <section>
+      <h2>${escapeHtml(group.title)}</h2>
+      <div class="hp-actions">${group.items.map((item) =>
+        `<button class="btn" type="button" data-mode="${escapeHtml(item.id)}" title="${escapeHtml(item.hint)}">${escapeHtml(item.label)}</button>`).join('')}</div>
+    </section>`).join('');
+}
+
+/** @param {boolean} [open] */
+function toggleOpenclaw(open = ui.openclawPanel.hidden === true) {
+  ui.openclawPanel.hidden = !open;
+  ui.openclawBtn.classList.toggle('is-active', open);
+  if (!open) return focusPane(app.focused);
+  const anchor = ui.openclawBtn.getBoundingClientRect();
+  ui.openclawPanel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - ui.openclawPanel.offsetWidth - 8))}px`;
+  void refreshOpenclaw().then(() => {
+    // Wider once the menu is in: keep it inside the window.
+    ui.openclawPanel.style.left = `${Math.max(8, Math.min(anchor.left, innerWidth - ui.openclawPanel.offsetWidth - 8))}px`;
+  });
+}
+
+/** Whether an OpenClaw pane can start; says what is missing and opens the panel on it when not. */
+function openclawReady() {
+  const s = app.openclaw;
+  if (s?.configured && s.model) return true;
+  toggleOpenclaw(true);
+  toast(!s?.configured ? 'OpenClaw is not set up yet: press Set up' : 'Pick a model for OpenClaw first');
+  return false;
+}
+
+/**
+ * A pane that needs the gateway waits for it to start: say so in the pane,
+ * which is otherwise empty for a minute or two.
+ * @param {Pane} pane
+ * @param {string} mode
+ */
+function gatewayNotice(pane, mode) {
+  if (app.openclaw?.running) {
+    if (openclawItem(mode)?.offline) {
+      pane.term.write('\x1b[2mStopping the OpenClaw gateway for this command. Start it again from the OpenClaw panel, or open Chat.\x1b[0m\r\n');
+    }
+    return;
+  }
+  if (mode === 'chat' || openclawItem(mode)?.gateway) {
+    pane.term.write('\x1b[2mStarting the OpenClaw gateway. The first start takes a minute or two…\x1b[0m\r\n');
+  }
+}
+
+/** @type {{ mode: string, at: number } | undefined} A command that stops the gateway takes a second press. */
+let offlineArmed;
+
+/**
+ * A menu command, from the panel or the palette. OpenClaw only runs some with
+ * the gateway stopped: while it runs, the first press says so and the second
+ * goes ahead.
+ * @param {string} mode
+ */
+function runOpenclawItem(mode) {
+  const item = openclawItem(mode);
+  if (item?.offline && app.openclaw?.running && !(offlineArmed?.mode === mode && performance.now() - offlineArmed.at < 15_000)) {
+    offlineArmed = { mode, at: performance.now() };
+    return toast(`${item.label} only runs with the gateway stopped. Press it again to stop the gateway and run it.`);
+  }
+  offlineArmed = undefined;
+  toggleOpenclaw(false);
+  void spawnOpenclaw(mode);
+}
+
+/**
+ * Opens an OpenClaw pane without the name dialog: "chat" is its terminal UI,
+ * anything else one command of its menu.
+ * @param {string} mode
+ */
+async function spawnOpenclaw(mode) {
+  const agent = app.agents.find((a) => a.id === 'openclaw' && a.available);
+  if (!agent) return toast('OpenClaw is not installed in this copy of Eisa Bots');
+  // Only the chat needs a model; the model commands are how one is chosen.
+  if ((mode === 'chat' || !app.openclaw?.configured) && !openclawReady()) return;
+  if (app.panes.size >= app.maxTerminals) return toast(`All ${app.maxTerminals} terminals are in use. Close one first.`);
+  /** @type {SpawnRequest} */
+  const launch = { agent: 'openclaw', ...(mode === 'chat' ? {} : { mode }), folder: app.state.folder };
+  const pane = createPane(launch, '', agentFor(launch) ?? agent);
+  gatewayNotice(pane, mode);
+  await placeAndStart(pane);
+  void refreshOpenclaw();
+}
+
+async function openOpenclawUi() {
+  if (!openclawReady()) return;
+  if (!app.openclaw?.running) toast('Starting the OpenClaw gateway: the first start takes a minute or two');
+  try {
+    await hydra.openclawDashboard();
+  } catch (error) {
+    toast(errorText(error));
+  }
+  void refreshOpenclaw();
+}
+
+function bindOpenclaw() {
+  ui.openclawBtn.addEventListener('click', () => toggleOpenclaw());
+  ui.openclawSetupBtn.addEventListener('click', () => {
+    void openclawDo('setup', () => hydra.openclawSetup(), 'OpenClaw is set up. Pick a model, then open Chat.');
+  });
+  ui.openclawPower.addEventListener('click', () => {
+    if (app.openclaw?.running) void openclawDo('stop', () => hydra.openclawGateway(false), 'OpenClaw gateway stopped');
+    else void openclawDo('start', () => hydra.openclawGateway(true), 'OpenClaw gateway running');
+  });
+  ui.openclawModel.addEventListener('change', () => {
+    const model = ui.openclawModel.value;
+    if (model === '+cloud') {
+      renderOpenclaw();
+      toggleOpenclaw(false);
+      return void spawnOpenclaw('model');
+    }
+    if (!model) return;
+    toast('Saving the model…');
+    void openclawDo('model', () => hydra.openclawModel(model), `OpenClaw now uses ${model.replace(/^ollama:/, '')}`);
+  });
+  ui.openclawAutostart.addEventListener('click', () => {
+    const on = !app.openclaw?.autostart;
+    void hydra.openclawAutostart(on).then((status) => {
+      applyOpenclaw(status);
+      toast(on ? 'On: the gateway starts with Eisa Bots' : 'Off: the gateway starts when you open Chat or the Control UI');
+    }, (error) => toast(errorText(error)));
+  });
+  byId('openclaw-chat').addEventListener('click', () => { toggleOpenclaw(false); void spawnOpenclaw('chat'); });
+  byId('openclaw-ui').addEventListener('click', () => { toggleOpenclaw(false); void openOpenclawUi(); });
+  ui.openclawMenu.addEventListener('click', (event) => {
+    const button = /** @type {HTMLElement} */ (event.target).closest('button[data-mode]');
+    if (!(button instanceof HTMLElement) || !button.dataset.mode) return;
+    runOpenclawItem(button.dataset.mode);
+  });
+  document.addEventListener('mousedown', (event) => {
+    const target = /** @type {HTMLElement} */ (event.target);
+    if (!ui.openclawPanel.hidden && !target.closest('#openclaw-panel, #openclaw-btn')) toggleOpenclaw(false);
   });
 }
 
@@ -1444,6 +1690,8 @@ function bindKeys() {
     } else if (key === 'Escape' && !ui.ollamaPanel.hidden) {
       // Esc first gives up a rename in progress, then closes the panel.
       run = renaming ? () => { renaming = undefined; renderOllamaModels(); } : () => toggleOllama(false);
+    } else if (key === 'Escape' && !ui.openclawPanel.hidden) {
+      run = () => toggleOpenclaw(false);
     } else if (key === 'Escape' && !ui.hermesPanel.hidden) {
       run = () => toggleHermes(false);
     } else if (key === 'Escape' && !ui.powerPanel.hidden) {
@@ -1900,6 +2148,13 @@ function paletteCommands() {
     { group: 'Hermes', label: 'Run messaging gateway (serves every bot)', run: () => void spawnHermes('gateway') },
     { group: 'Hermes', label: 'Hermes setup wizard', run: () => void spawnHermes('setup') },
     { group: 'Hermes', label: 'Hermes doctor', run: () => void spawnHermes('doctor') },
+    ...(app.openclaw?.installed ? [
+      { group: 'OpenClaw', label: 'OpenClaw: gateway, model and every command', hint: !app.openclaw.configured ? 'not set up yet' : app.openclaw.running ? 'gateway running' : 'gateway stopped', run: () => toggleOpenclaw(true) },
+      { group: 'OpenClaw', label: 'OpenClaw chat', hint: app.openclaw.model, run: () => void spawnOpenclaw('chat') },
+      { group: 'OpenClaw', label: 'OpenClaw Control UI', hint: 'chat, channels, sessions, automations and settings in a window', run: () => void openOpenclawUi() },
+      ...(app.openclaw.configured ? app.openclaw.menu.flatMap((group) => group.items.map((item) =>
+        ({ group: 'OpenClaw', label: `OpenClaw: ${item.label}`, hint: item.hint, run: () => runOpenclawItem(item.id) }))) : []),
+    ] : []),
     { group: 'App', label: 'Build portable package…', hint: 'a copy of Eisa Bots for another computer; includes your logins, keep it private', run: () => void buildPortable() },
     { group: 'Tools', label: 'Token savers: status and savings', run: () => togglePower(true) },
     { group: 'Folder', label: 'Choose working folder…', run: () => ui.folder.click() },

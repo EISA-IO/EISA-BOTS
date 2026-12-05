@@ -181,7 +181,7 @@ if (IS_WIN) {
   copyDir(fromRoot('Eisa-Bots-mac'), toStage('Eisa-Bots-mac'), [], ['*.log', '.DS_Store']);
 }
 
-step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, Ollama, design and video tools');
+step('Runtime: agents, Python, Git, Node, ffmpeg, Hermes, Ollama, OpenClaw, design and video tools');
 // Left out: the other OS's Claude/Codex binaries, old agent backups and agents
 // Eisa never starts, and the video editor's build-only parts (the compiler
 // toolchain: whisper-cli is a static binary; source checkouts nothing runs).
@@ -193,7 +193,7 @@ const RUNTIME_SKIP = /** @type {Record<string, { dirs?: string[], files?: string
   // What a Hermes update set aside because a running process still had it open.
   'hermes-agent-tools': { anywhere: ['.reclaim-*'] },
 });
-for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'ollama', 'design-tools', 'video-editor', 'tools', 'skills']) {
+for (const dir of ['agents', 'bin', 'hermes', 'hermes-agent', 'hermes-agent-tools', 'ollama', 'openclaw', 'design-tools', 'video-editor', 'tools', 'skills']) {
   const skip = RUNTIME_SKIP[dir] ?? {};
   copyDir(path.join(RUNTIME_DIR, dir), toStage(path.join('runtime', dir)), skip.dirs, ['.DS_Store', ...(skip.files ?? [])], skip.anywhere);
 }
@@ -215,6 +215,8 @@ copyDir(D('eisa-hermes'), toStage('data/eisa-hermes'), ['.deleted'],
 copyNamed(D('eisa-hermes/installs'), toStage('data/eisa-hermes/installs'), /uv\.lock$/);
 // Downloaded local models (large). Not the half-finished parts of a stopped download.
 copyDir(D('ollama'), toStage('data/ollama'), [], ['*-partial*']);
+// OpenClaw: config, sign-ins, sessions, memory and workspace. Not its logs, scratch files or the gateway's lock.
+copyDir(D('openclaw'), toStage('data/openclaw'), ['tmp'], ['*.log', '*.lock', '.DS_Store']);
 for (const dir of ['.agents', '.config', '.local', '.headroom', '.hyperframes', '.impeccable', 'bin', 'venvs', 'claude-seo',
   path.join('uv', 'tools'), path.join('uv', 'python'), path.join('uv', 'bin'),
   'hf-cache', path.join('.cache', 'whisper')]) {

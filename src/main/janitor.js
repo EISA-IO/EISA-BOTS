@@ -3,7 +3,7 @@
 // Most of what lands in data/ already limits itself: Claude Code deletes
 // transcripts after 30 days, Hermes rotates its logs, RTK keeps 90 days of
 // history and 20 tee files, Ollama prunes unused blobs when it starts, and the
-// app's own log rolls over at 1 MB. Six things do not, and are trimmed here:
+// app's own log rolls over at 1 MB. Seven things do not, and are trimmed here:
 //
 //   crash dumps        ~35 MB per crash, never deleted by Electron
 //   Codex sessions     one rollout file per conversation, kept forever
@@ -11,6 +11,7 @@
 //   Caveman history    one line per session, appended forever
 //   Ollama server log  every request, for as long as the server runs
 //   stopped downloads  Ollama keeps the fetched part of a model to resume it
+//   OpenClaw           one gateway log file a day, and a full archive per "Back up"
 //
 // Four more are whole folders, some of them hundreds of MB, and are removed
 // by a second pass that never makes the window wait (cleanLeftovers):
@@ -29,9 +30,10 @@ import { closeSync, copyFileSync, openSync, readdirSync, readFileSync, readSync,
 import { opendir, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { CLAUDE_DIR, CODEX_DIR, DATA_DIR, IS_WIN, OLLAMA_MODELS_DIR, RUNTIME_DIR, UV_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
+import { CLAUDE_DIR, CODEX_DIR, DATA_DIR, IS_WIN, OLLAMA_MODELS_DIR, OPENCLAW_HOME, RUNTIME_DIR, UV_DIR, WORKSPACE_FILE, WORKSPACE_LAST_FILE } from './paths.js';
 import { readHydraSettings } from './settings.js';
 import { OLLAMA_LOG } from './ollama.js';
+import { OPENCLAW_BACKUPS, OPENCLAW_LOG } from './openclaw.js';
 import { baseEnvironment } from './agents.js';
 import { hermesInstalled, hermesLaunch } from './hermes.js';
 import { describe, log } from './crashlog.js';
@@ -47,6 +49,8 @@ const DEFAULT_KEEP_DAYS = 30;
 const MAX_LOG_BYTES = 10 * 1024 * 1024;
 const MAX_HISTORY_BYTES = 2 * 1024 * 1024;
 const KEEP_PARTIAL_DAYS = 7;
+const KEEP_OPENCLAW_LOG_DAYS = 7;
+const KEEP_OPENCLAW_BACKUPS = 3;
 
 /**
  * @typedef {object} Cleaned
@@ -71,6 +75,8 @@ export function cleanData() {
     () => trimLines(path.join(CLAUDE_DIR, '.caveman-history.jsonl')),
     () => emptyLog(OLLAMA_LOG),
     () => pruneStoppedDownloads(),
+    () => emptyLog(OPENCLAW_LOG),
+    () => pruneOpenclaw(),
   ];
   for (const step of steps) {
     try {
@@ -329,6 +335,18 @@ function pruneStoppedDownloads() {
   }
   const cutoff = Date.now() - KEEP_PARTIAL_DAYS * DAY_MS;
   return remove([...downloads.values()].filter((parts) => parts.every((part) => part.mtimeMs < cutoff)).flat());
+}
+
+/**
+ * OpenClaw's gateway starts a new log file every day and deletes none; a week
+ * of them is kept. "Back up" writes a whole archive (config, sessions,
+ * workspace) each time; the newest three are kept.
+ */
+function pruneOpenclaw() {
+  const cutoff = Date.now() - KEEP_OPENCLAW_LOG_DAYS * DAY_MS;
+  const logs = files(path.join(OPENCLAW_HOME, 'tmp', 'openclaw')).filter((f) => /^openclaw-.*\.log$/.test(f.name) && f.mtimeMs < cutoff);
+  const backups = files(OPENCLAW_BACKUPS).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(KEEP_OPENCLAW_BACKUPS);
+  return remove([...logs, ...backups]);
 }
 
 /**

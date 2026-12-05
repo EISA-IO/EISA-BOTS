@@ -857,3 +857,12 @@ kbd {
   white-space: pre-wrap;
 }
 .ol-none { padding: 8px; color: var(--faint); font-size: 12px; }
+
+/* ------------------------------------------------------------ openclaw */
+
+.oc-menu { display: grid; gap: 14px; }
+.openclaw-panel select { max-width: 300px; }
+.openclaw-panel .oc-lede { margin-top: 0; color: var(--muted); font-size: 12.5px; }
+.openclaw-panel .oc-risk { margin-bottom: 10px; color: var(--busy); }
+.openclaw-panel #openclaw-state.is-warn { color: var(--attention); }
+.btn:disabled { opacity: 0.55; cursor: default; }

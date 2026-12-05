@@ -1,7 +1,7 @@
 # Eisa Bots
 
-Up to eight agent terminals (Claude Code, Codex, Hermes Agent, a plain shell)
-in one tiled Electron window. On Windows, launch with `..\Eisa-Bots.cmd`,
+Up to eight agent terminals (Claude Code, Codex, Hermes Agent, OpenClaw, a
+plain shell) in one tiled Electron window. On Windows, launch with `..\Eisa-Bots.cmd`,
 which starts the standalone build in `..\Eisa-Bots\Eisa-Bots.exe`.
 
 Windows is where this app is actually developed and run today. A macOS port
@@ -21,6 +21,7 @@ installed and nothing is read from the user profile:
 |---|---|
 | App (Electron runtime, xterm, node-pty) | `Eisa-Bots\` |
 | Claude Code, Codex, Hermes Agent | `runtime\agents\`, `runtime\hermes-agent\` |
+| OpenClaw and its Node | `runtime\openclaw\`; its state in `data\openclaw\` |
 | Git (Claude's Bash tool on Windows) | `runtime\hermes\git\` |
 | RTK, uv | `data\bin\` |
 | Headroom and its Python | `data\uv\` (run as `python -m headroom.cli`) |
@@ -152,6 +153,8 @@ start and then once a day:
 | Headroom and Ollama logs | rolled or emptied at 10 MB |
 | Caveman history | the newest half once it passes 2 MB |
 | Stopped model downloads | a week |
+| OpenClaw gateway logs (a new file every day) | a week; the gateway's own output is emptied at 10 MB |
+| OpenClaw backups (`data\openclaw-backups`) | the newest three |
 | Update backups of Claude Code and Codex (`*.bak`, `claude-backup-*`) | a week |
 | Git LFS store of a plugin marketplace (a second copy of its large files) | removed once nothing wrote to it for a day; git fetches again what it needs |
 | npm and uv download caches | deleted a month after they were started |
@@ -165,9 +168,9 @@ What was removed is logged to `data\logs\eisa-bots.log` (`janitor: ...`).
 Eisa Bots carries its own Ollama (`runtime\ollama`, fetched by `npm run
 bootstrap`) and runs it on its own port, 11534 (`ollamaPort` in
 `data\settings.txt`), with its models in `data\ollama\models`. It is separate
-from any other Ollama on the computer; by default it closes the others when it
-starts, because they compete for the same GPU memory (the switch is in the
-Ollama panel). The server starts when a terminal needs it or a download begins.
+from any other Ollama on the computer and leaves the others running. They do
+share the GPU memory: a switch in the Ollama panel closes the others when
+Eisa's starts (off by default). The server starts when a terminal needs it or a download begins.
 
 The Ollama panel (top bar) downloads, lists, renames and deletes models. One
 button fetches the default model, `orcarouter/Qwen4-35B-A3B-abliterated` (about
@@ -208,6 +211,63 @@ full conversation: 9 s against 29 s) and
 the same model, so the next message waited minutes for it). What the profile
 had before is kept in `eisa-local-tuning.json` in its Hermes home and put
 back when the profile next starts on a cloud model.
+
+## OpenClaw
+
+[OpenClaw](https://github.com/openclaw/openclaw) is a personal assistant that
+runs through a gateway: one process that owns its sessions, tools, messaging
+channels and scheduled tasks. Eisa Bots carries it whole (`runtime\openclaw`:
+the `openclaw` npm package at the version pinned in `scripts/bootstrap.mjs`,
+and the Node 24 it needs) and runs it without installing anything on the
+computer:
+
+- **Its own port and folder.** The gateway listens on 127.0.0.1:18797
+  (`openclawPort` in `data\settings.txt`), not OpenClaw's stock 18789, so an
+  OpenClaw already installed on the computer is never touched. Config,
+  sign-ins, sessions, memory and workspace are in `data\openclaw`.
+- **No service.** The gateway is a hidden child of the app. It starts when a
+  chat or the Control UI is opened (or with the app: a switch in the panel)
+  and stops when Eisa Bots quits. What it prints is in
+  `data\logs\openclaw-gateway.log`.
+- **Set up once.** The panel's **Set up** button runs OpenClaw's own
+  onboarding without a prompt: local gateway, this computer only, a random
+  token, no channel and no model yet. Before it is pressed the panel says what
+  an OpenClaw agent may do (read and change files, run commands) and that a
+  connected channel lets other people reach that agent.
+
+The **OpenClaw** panel (top bar):
+
+| | |
+|---|---|
+| Gateway | Start and Stop, and whether it starts with Eisa Bots |
+| Model | A local model from Eisa's Ollama: the context size and thinking level of the Ollama panel are written into OpenClaw's config, and re-checked each time the gateway or a chat starts. Or **Cloud model**: OpenClaw's guided sign-in for Anthropic, OpenAI, OpenRouter, Google and others. The OpenRouter key saved in the Hermes panel is passed on to OpenClaw |
+| Chat | OpenClaw's terminal UI in a pane, each pane on a conversation of its own with the default agent; `/agent <name>` in the chat switches to another |
+| Control UI | OpenClaw's own app in a window: chat, channels, sessions, automations, skills, nodes, usage, logs and every setting |
+| Menu | One button per command, in six groups: set-up and models; messaging (add a channel, channel status, pairing requests, phone app code); agents and memory; skills and plugins (skills, plugins, hooks, MCP servers); automations and devices (automations, approvals, nodes, devices, browser); health and data (status, doctor, security audit, logs, back up, all commands) |
+
+A menu button opens a shell pane that runs the command and stays open: the
+answer can be read, and any other `openclaw ...` command typed after it.
+`openclaw` in every Eisa terminal is this OpenClaw (`data\bin\openclaw.cmd`).
+The same commands are in the command palette under OpenClaw. After a restart a
+chat pane comes back on its conversation; a menu pane comes back as a plain
+shell, so a backup or a wizard never runs a second time by itself.
+
+OpenClaw refuses two of them while its gateway runs: New agent and Memory
+("this command is offline-only"). Pressed with the gateway up, the button says
+so; a second press stops the gateway and runs the command. The gateway stays
+stopped until you press Start or open Chat or the Control UI.
+
+The Control UI window shows the gateway's page and nothing else: no preload,
+no bridge to the app, storage of its own, and a link that leaves the gateway's
+address opens in the browser. The gateway token travels after the `#` of the
+address, which a browser never sends in a request, and is not logged.
+
+Measured with the default Qwen4 model on an RTX 4090: set-up 15 s, gateway
+start 12 s, the first answer in a chat 40 s (the model loads, and OpenClaw's
+own instructions are about 21,000 tokens), later answers a few seconds. A
+second program that fills the GPU (an image generator, another Ollama with a
+model loaded) slows a 33 GB model to a crawl: one short answer took 700 s
+while one was running.
 
 ## Claude Remote Control
 
@@ -274,7 +334,7 @@ npm run bootstrap      # fetches every runtime dependency for the current OS
                         # (HyperFrames, Caveman, Claude-BugHunter,
                         # app-store-compliance, claude-seo), Hallmark,
                         # Impeccable, portable Git and Python (Windows), RTK,
-                        # uv + Headroom, Hermes Agent, Ollama, and Eisa's
+                        # uv + Headroom, Hermes Agent, Ollama, OpenClaw, and Eisa's
                         # own skills and shims from bundled\) into runtime\ and
                         # data\ — run this once after cloning or pulling on a
                         # new machine
@@ -324,6 +384,12 @@ port is Eisa's own) and `src/main/ollama.js` (finding and closing another
 Ollama, including the menu bar app). These were written on Windows and have
 not run on a Mac yet: the workflow's "Check the installed tools" step starts
 the server, reads its status and stops it, and is the first thing to run.
+
+OpenClaw on a Mac: `npm run bootstrap` installs the same npm package (npm puts
+it under `runtime/openclaw/lib/node_modules` there) and unpacks the official
+Node 24 tarball, checked against nodejs.org's sha256, into
+`runtime/openclaw/node`. The Mac paths are in `src/main/paths.js` and the
+shell-pane command in `agents.js`. Written on Windows; not run on a Mac yet.
 
 Written on Windows and still to be checked on a Mac (a code review flagged them):
 

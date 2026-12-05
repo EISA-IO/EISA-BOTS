@@ -122,6 +122,29 @@ export interface OllamaStatus {
   models: LocalModel[];
 }
 
+/** OpenClaw as Eisa Bots runs it (main/openclaw.js). */
+export interface OpenclawStatus {
+  installed: boolean;
+  version?: string;
+  /** Set up once: its config exists. */
+  configured: boolean;
+  /** The gateway answers. */
+  running: boolean;
+  port: number;
+  /** "provider/model" new sessions use, or ''. */
+  model: string;
+  /** The local model chosen in the panel ("ollama:<name>") while OpenClaw still runs on it, or ''. */
+  local: string;
+  /** Start the gateway with Eisa Bots. */
+  autostart: boolean;
+  /** Local models that can call tools, as "ollama:<name>". */
+  localModels: { id: string; label: string }[];
+  /** Every command the panel offers, grouped; an item's id is a pane's mode. gateway: it needs the gateway running. */
+  menu: { title: string; items: { id: string; label: string; hint: string; gateway: boolean; offline: boolean }[] }[];
+  /** Where its state lives, relative to the Eisa Bots folder. */
+  folder: string;
+}
+
 export interface PullProgress {
   /** What the download was asked as; names it until `done`. */
   key: string;
@@ -135,7 +158,7 @@ export interface PullProgress {
 
 export interface SpawnRequest {
   agent: string;
-  /** Hermes: chat | bot | gateway | gateway-setup | cron | setup | doctor. Claude: remote (started with Remote Control on). */
+  /** Hermes: chat | bot | gateway | gateway-setup | cron | setup | doctor. Claude: remote (started with Remote Control on). OpenClaw: chat, or an id from its menu. */
   mode?: string;
   /** Hermes only: the bot (profile) to run as. */
   profile?: string;
@@ -233,6 +256,17 @@ export interface HydraBridge {
   ollamaExclusive(on: boolean): Promise<OllamaStatus>;
   ollamaStopOthers(): Promise<OllamaStatus>;
   onOllamaProgress(listener: (progress: PullProgress) => void): void;
+
+  openclawStatus(): Promise<OpenclawStatus>;
+  /** First-time setup, without prompts: a local gateway on Eisa's port, no service installed. */
+  openclawSetup(): Promise<OpenclawStatus>;
+  /** Starts (a minute or two the first time) or stops the gateway. */
+  openclawGateway(on: boolean): Promise<OpenclawStatus>;
+  /** "ollama:<name>" for a local model, else OpenClaw's own "provider/model". */
+  openclawModel(model: string): Promise<OpenclawStatus>;
+  openclawAutostart(on: boolean): Promise<OpenclawStatus>;
+  /** Opens the Control UI in its own window, starting the gateway first when needed. */
+  openclawDashboard(): Promise<void>;
 
   /** Saves the open terminals; returns Codex/Hermes session ids found since the last save, by pane id. */
   saveWorkspace(workspace: Workspace): Promise<Record<number, string>>;

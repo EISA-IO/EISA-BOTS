@@ -40,6 +40,12 @@ const bridge = {
   ollamaExclusive: (on) => ipcRenderer.invoke('ollama:exclusive', on),
   ollamaStopOthers: () => ipcRenderer.invoke('ollama:stopOthers'),
   onOllamaProgress: (listener) => { ipcRenderer.on('ollama:progress', (_event, progress) => listener(progress)); },
+  openclawStatus: () => ipcRenderer.invoke('openclaw:status'),
+  openclawSetup: () => ipcRenderer.invoke('openclaw:setup'),
+  openclawGateway: (on) => ipcRenderer.invoke('openclaw:gateway', on),
+  openclawModel: (model) => ipcRenderer.invoke('openclaw:model', model),
+  openclawAutostart: (on) => ipcRenderer.invoke('openclaw:autostart', on),
+  openclawDashboard: () => ipcRenderer.invoke('openclaw:dashboard'),
 
   saveWorkspace: (workspace) => ipcRenderer.invoke('workspace:save', workspace),
   spawn: (request) => ipcRenderer.invoke('pty:spawn', request),

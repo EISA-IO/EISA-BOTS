@@ -93,6 +93,23 @@ test('npm and uv caches: a month from first sight, then deleted whole', async ()
   assert.ok(existsSync(at('data/uv/cache/archive-v0/bb')));
 });
 
+test('OpenClaw: a week of daily gateway logs, the newest three backups', () => {
+  const logs = 'data/openclaw/tmp/openclaw';
+  put(`${logs}/openclaw-2026-11-20.log`, 15, 100);
+  put(`${logs}/openclaw-2026-11-27.log`, 8, 100);
+  put(`${logs}/openclaw-2026-12-04.log`, 1, 100);
+  put(`${logs}/gateway.state.lock`, 15, 100);
+  for (const [name, days] of /** @type {const} */ ([['a', 5], ['b', 4], ['c', 3], ['d', 2], ['e', 1]])) put(`data/openclaw-backups/${name}.tar.gz`, days, 1000);
+  put('data/openclaw/openclaw.json', 30);
+  assert.deepEqual(cleanData(), { files: 4, bytes: 2200 });
+  assert.ok(existsSync(at(`${logs}/openclaw-2026-12-04.log`)));
+  assert.ok(existsSync(at(`${logs}/gateway.state.lock`)), 'only log files are aged out');
+  assert.ok(!existsSync(at(`${logs}/openclaw-2026-11-27.log`)));
+  for (const kept of ['c', 'd', 'e']) assert.ok(existsSync(at(`data/openclaw-backups/${kept}.tar.gz`)), kept);
+  for (const gone of ['a', 'b']) assert.ok(!existsSync(at(`data/openclaw-backups/${gone}.tar.gz`)), gone);
+  assert.ok(existsSync(at('data/openclaw/openclaw.json')));
+});
+
 test('autoclean=0 switches both passes off', async () => {
   put('data/eisa-bots-profile/crashes/reports/a.dmp', 3, 100);
   put('data/eisa-bots-profile/crashes/reports/b.dmp', 2, 100);

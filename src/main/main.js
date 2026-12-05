@@ -25,6 +25,10 @@ import {
   setAgentContext, setAgentThinking, setExclusive, setFavorite, stopOllama, stopOtherOllama, unloadModel,
 } from './ollama.js';
 import { scheduleCleaning } from './janitor.js';
+import {
+  ensureOpenclawGateway, ensureOpenclawShim, openclawAutostart, openclawDashboard, openclawStatus, prepareOpenclawPane, setOpenclawAutostart, setOpenclawModel,
+  setupOpenclaw, stopOpenclawGateway, stopOpenclawNow,
+} from './openclaw.js';
 import { describe, log } from './crashlog.js';
 import {
   beginRun, endRun, findCodexSession, findHermesSession, newSession, sanitize, sessionExists, validSession, writeWorkspace,
@@ -191,7 +195,11 @@ function createWindow() {
     event.preventDefault();
     void confirmClose();
   });
-  win.on('closed', () => { win = undefined; });
+  win.on('closed', () => {
+    win = undefined;
+    // The Control UI window must not keep the app alive without its main window.
+    if (dashboard && !dashboard.isDestroyed()) dashboard.destroy();
+  });
   // A renderer crash or out-of-memory kill used to leave a dead window while
   // the agents kept running unseen. Reload: the new page takes the running
   // terminals back over (pty:attach). Three losses in a minute means it would
@@ -238,7 +246,7 @@ async function confirmClose() {
       ? `${running} terminal${running === 1 ? ' is' : 's are'} still running. Quit Eisa Bots?`
       : 'Quit Eisa Bots?',
     detail: running
-      ? 'Quitting ends every agent process, bot chat and gateway in this window. Their Claude, Codex and Hermes conversations are saved: "Restore last session" on the start screen resumes them.'
+      ? 'Quitting ends every agent process, bot chat and gateway in this window. Their Claude, Codex, Hermes and OpenClaw conversations are saved: "Restore last session" on the start screen resumes them.'
       : 'No terminals are running.',
   }).finally(() => { confirming = false; });
   if (response === 0 && win) {
@@ -306,6 +314,60 @@ function openLink(url) {
   } else {
     void shell.openExternal(url);
   }
+}
+
+/** OpenClaw's Control UI window. @type {BrowserWindow | undefined} */
+let dashboard;
+
+/**
+ * OpenClaw's Control UI (chat, channels, sessions, automations, config) in a
+ * window of its own. The page is the gateway's, so it gets no preload and no
+ * bridge, its own storage, and cannot leave the gateway's address: any other
+ * link opens in the browser.
+ */
+async function showDashboard() {
+  const url = await openclawDashboard(baseEnvironment());
+  if (dashboard && !dashboard.isDestroyed()) {
+    if (dashboard.isMinimized()) dashboard.restore();
+    dashboard.focus();
+    return;
+  }
+  const origin = new URL(url).origin;
+  const own = (/** @type {string} */ target) => {
+    try {
+      return new URL(target).origin === origin;
+    } catch {
+      return false;
+    }
+  };
+  const view = session.fromPartition('persist:openclaw');
+  // Voice input, notifications and copy/paste are Control UI features; nothing else is granted, and only to the gateway's page.
+  const granted = new Set(['media', 'notifications', 'clipboard-read', 'clipboard-sanitized-write']);
+  view.setPermissionRequestHandler((contents, permission, callback) => callback(own(contents.getURL()) && granted.has(permission)));
+  view.setPermissionCheckHandler((_contents, permission, requesting) => own(requesting) && granted.has(permission));
+  dashboard = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    minWidth: 640,
+    minHeight: 420,
+    backgroundColor: BACKGROUND,
+    title: 'OpenClaw',
+    icon: path.join(APP_DIR, 'assets', 'app.ico'),
+    autoHideMenuBar: true,
+    webPreferences: { session: view, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+  });
+  dashboard.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (/^https?:\/\//.test(target)) openLink(target);
+    return { action: 'deny' };
+  });
+  dashboard.webContents.on('will-navigate', (event, target) => {
+    if (own(target)) return;
+    event.preventDefault();
+    if (/^https?:\/\//.test(target)) openLink(target);
+  });
+  dashboard.on('closed', () => { dashboard = undefined; });
+  // The address carries the gateway token after its "#": loaded here, never logged.
+  void dashboard.loadURL(url);
 }
 
 /** Hermes model writes in flight, in order. @type {Promise<unknown>} */
@@ -442,7 +504,7 @@ function registerIpc() {
     const agent = String(request.agent);
     const mode = request.mode === undefined ? undefined : String(request.mode);
     // Hermes has a resumable conversation only in chat mode.
-    const resumable = agent === 'claude' || selfNamed({ agent, mode });
+    const resumable = agent === 'claude' || selfNamed({ agent, mode }) || (agent === 'openclaw' && (mode ?? 'chat') === 'chat');
     const profile = request.profile === undefined ? undefined : String(request.profile);
     let sessionId = request.session === undefined || !resumable ? undefined : String(request.session);
     if (sessionId !== undefined && !validSession(agent, sessionId)) throw new Error('Not a session id.');
@@ -450,12 +512,14 @@ function registerIpc() {
     // A Codex or Hermes session that is gone (or never got a message) starts
     // fresh, and the agent names a new one.
     if (agent !== 'claude' && !resume) sessionId = undefined;
-    sessionId ??= newSession(agent);
+    sessionId ??= resumable ? newSession(agent) : undefined;
     // RTK and Caveman reach Hermes through Eisa's plugin, which leaves them
     // out of sessions on a local model (hermes.js).
     if (agent === 'hermes' && ensureHermesTools()) stopGateway();
     // As administrator, Hermes cannot start its own gateway (see elevation.js).
     if (elevated && agent === 'hermes' && ['chat', 'bot'].includes(mode ?? 'chat')) await ensureUserGateway();
+    // OpenClaw: set up, its gateway running for the commands that talk to it (the first start takes a minute or two).
+    if (agent === 'openclaw') await prepareOpenclawPane(mode ?? 'chat', baseEnvironment());
     const local = await localModel(agent, mode, profile, model);
     // Headroom carries Codex to OpenAI; a local model needs no proxy. Claude is never routed:
     // it refuses Remote Control behind any proxy address (agents.js).
@@ -552,6 +616,27 @@ function registerIpc() {
     await stopOtherOllama();
     return ollamaStatus();
   });
+
+  // OpenClaw (openclaw.js): every change answers the fresh status, like the Ollama panel.
+  handle('openclaw:status', () => openclawStatus());
+  handle('openclaw:setup', async () => {
+    await setupOpenclaw(baseEnvironment());
+    return openclawStatus();
+  });
+  handle('openclaw:gateway', async (/** @type {boolean} */ on) => {
+    if (on) await ensureOpenclawGateway(baseEnvironment());
+    else await stopOpenclawGateway();
+    return openclawStatus();
+  });
+  handle('openclaw:model', async (/** @type {string} */ model) => {
+    await setOpenclawModel(String(model), baseEnvironment());
+    return openclawStatus();
+  });
+  handle('openclaw:autostart', (/** @type {boolean} */ on) => {
+    setOpenclawAutostart(Boolean(on));
+    return openclawStatus();
+  });
+  handle('openclaw:dashboard', () => showDashboard());
 
   handle('clipboard:read', () => clipboard.readText());
   handle('clipboard:write', (/** @type {string} */ text) => clipboard.writeText(String(text)));
@@ -656,10 +741,13 @@ app.whenReady().then(() => {
   createWindow();
   void ensureHeadroom();
   scheduleCleaning();
+  // The gateway is what receives messages from connected channels and runs automations: the user can have it start with the app.
+  if (openclawAutostart()) void ensureOpenclawGateway(baseEnvironment()).catch((error) => log(`openclaw: autostart failed ${describe(error)}`));
   try {
     ensureSeoCmdShim(CLAUDE_DIR);
+    ensureOpenclawShim();
   } catch {
-    // A read-only or locked plugin folder only costs the rtk convenience.
+    // A read-only or locked folder only costs a convenience: rtk for claude-seo, `openclaw` typed in a terminal.
   }
 });
 
@@ -677,6 +765,7 @@ app.on('before-quit', (event) => {
   host.killAll();
   stopHeadroom();
   void stopOllama();
+  stopOpenclawNow();
   if (primary) {
     endRun();
     log('quit');

@@ -21,7 +21,7 @@
 // The list is written with fsync and an atomic rename on every change, and a
 // marker file says whether the last run quit normally.
 
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { closeSync, copyFileSync, existsSync, openSync, readdirSync, readFileSync, readSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -31,6 +31,8 @@ import { atomicWrite } from './settings.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Hermes ids look like local-<64 hex>; older ones differ. Never a leading "-".
 const HERMES_SESSION = /^[A-Za-z0-9][\w.-]{0,127}$/;
+/** OpenClaw: a session key this module makes up; its terminal UI opens whatever key it is given. */
+const OPENCLAW_SESSION = /^eisa-[0-9a-f]{8}$/;
 const BOT_NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_PANES = 8;
 
@@ -69,6 +71,7 @@ const MAX_PANES = 8;
  * @param {string} agent
  */
 export function newSession(agent) {
+  if (agent === 'openclaw') return `eisa-${randomBytes(4).toString('hex')}`;
   return agent === 'claude' ? randomUUID() : undefined;
 }
 
@@ -81,6 +84,7 @@ export function newSession(agent) {
 export function validSession(agent, session) {
   if (agent === 'claude' || agent === 'codex') return UUID.test(session);
   if (agent === 'hermes') return HERMES_SESSION.test(session);
+  if (agent === 'openclaw') return OPENCLAW_SESSION.test(session);
   return false;
 }
 
@@ -95,6 +99,8 @@ export function validSession(agent, session) {
 export function sessionExists(agent, session, profile) {
   if (agent === 'claude') return claudeTranscriptExists(session);
   if (agent === 'codex') return codexRolloutExists(session);
+  // OpenClaw keeps the session in its gateway and opens a key with or without history.
+  if (agent === 'openclaw') return true;
   if (agent === 'hermes') {
     return queryHermes(profile, (db) => {
       const row = /** @type {{ n: number } | undefined} */ (db.prepare('SELECT message_count AS n FROM sessions WHERE id = ?').get(session));
@@ -336,6 +342,11 @@ export function sanitize(raw) {
     if (launch.folder !== undefined && !path.isAbsolute(launch.folder)) delete launch.folder;
     // A finished package build comes back as a plain shell, not a second build.
     if (l.agent === 'pwsh' && launch.mode === 'portable') delete launch.mode;
+    // An OpenClaw menu command (a backup, a setup wizard) is not run a second time: its pane comes back as a shell.
+    if (l.agent === 'openclaw' && launch.mode !== undefined && launch.mode !== 'chat') {
+      launch.agent = 'pwsh';
+      delete launch.mode;
+    }
     if (typeof l.session === 'string' && validSession(l.agent, l.session)) launch.session = l.session;
     panes.push({
       id: p.id,
